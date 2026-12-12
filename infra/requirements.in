@@ -1,0 +1,11 @@
+# What the Lambda package holds besides src/bmk (boto3 comes with the Lambda runtime).
+# After a change:  uv pip compile --universal --python-version 3.13 --generate-hashes infra/requirements.in -o infra/requirements.lock
+typer
+rich
+python-dotenv
+pyyaml
+tldextract
+fastapi
+pyjwt[crypto]
+mangum
+tzdata

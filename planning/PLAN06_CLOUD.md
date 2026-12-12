@@ -1,6 +1,6 @@
 # Cloud access — serverless, Mac stays the master
 
-*12 Dec 2026 · Phases 1–3 built; phases 4–5 not yet. Extends PLAN05 §9 (storage, backup and sync).*
+*12 Dec 2026 · Phases 1–4 built, nothing deployed; phase 5 not yet. Extends PLAN05 §9 (storage, backup and sync).*
 
 ## 1. Goal
 
@@ -15,7 +15,7 @@ category management from the cloud.
 | Topic | Decision | Why |
 |---|---|---|
 | Master copy | The Mac's SQLite database | Tab scans, page fetching, CLI and MCP keep working unchanged |
-| Compute | One Lambda (container image, arm64) behind an API Gateway HTTP API | No idle cost; HTTPS address without a domain |
+| Compute | One Lambda (Python 3.13 zip package, arm64) behind an API Gateway HTTP API | No idle cost; HTTPS address without a domain; no image to build or store |
 | Login | Cognito managed login, checked in the app | No ALB |
 | Categories | Not part of the proof of concept: existing categories are synced and can be changed by hand | Keeps the first version small. `BMK_SYNC_CATEGORIZE=true` turns on categorising in `bmk sync` |
 | Sync | Snapshots go up, operations come down, through S3 | Each S3 prefix has one writer, so no file is ever overwritten by both sides |
@@ -31,7 +31,7 @@ Mac (master)                        S3 (private, versioned)             AWS
   publish  ───────────────────────> snapshots/library.db.gz ──────────> Lambda (copy in /tmp) <── API Gateway <── browser
   apply    <─────────────────────── ops/        <────────────────────── Lambda                                (Cognito login)
 
-GitHub push ─> CodePipeline ─> CodeBuild (test, build image, push to ECR, deploy CloudFormation)
+GitHub push ─> CodePipeline ─> CodeBuild (test, package, deploy CloudFormation)
 ```
 
 ## 4. Sync protocol
@@ -121,19 +121,19 @@ Effort is a rough estimate for agent-assisted work.
 - On an expired session, the UI reloads to sign in again.
 - `BMK_AUTH=off` is for trying cloud mode on the Mac, and then only localhost is accepted.
 
-### Phase 4 — infrastructure and pipeline (about 1 day)
-- User pool: self-sign-up off, TOTP MFA required, one user. App client without a secret, code flow only,
-  `openid email`, callback `/auth/callback`, sign-out `/auth/signed-out`, ID token valid for 12 hours.
-- The Lambda gets `BMK_PUBLIC_URL`, the `BMK_COGNITO_*` settings, `BMK_AUTH_USER`, `BMK_TOKEN` and
-  `BMK_ALLOWED_HOSTS`. A readiness check can use `/auth/signed-out`.
-- `infra/app.yaml`: bucket (public access blocked, encrypted, versioned, old versions expire), Lambda, HTTP API
-  with throttling, Cognito, log retention.
-- `infra/pipeline.yaml`: adapted from the sg-transport pipeline (GitHub connection, scoped CloudFormation role),
-  adding tests, an image build and ECR. Anyone who can push to `main` can then read the library: keep two-factor
+### Phase 4 — infrastructure and pipeline (written 12 Dec 2026; not deployed)
+Deploy steps are in `infra/README.md`.
+- `infra/pipeline.yaml`, deployed by hand: data bucket (public access blocked, encrypted, versioned), HTTP API with
+  throttling, user pool (no self sign-up, authenticator app required, one user), pipeline, and the policy for the
+  Mac's credentials. A push cannot change any of these.
+- `infra/app.yaml`, deployed by each push: the Lambda, its role and log group, and the API route. The pipeline may
+  only give that role permissions inside a fixed boundary (read snapshots, read and write operations).
+- `infra/package.sh` and `requirements.lock` (pinned, with hashes); `infra/smoke.py` starts the package and checks
+  that signed-out requests are refused. CodeBuild runs the cloud tests and this before deploying.
+- The write token is made by the first build and kept in Parameter Store.
+- Anyone who can push to `main` can still read the library (they control the Lambda's code): keep two-factor
   authentication on the GitHub account.
-- Lambda role: read `snapshots/`; read and write `ops/`.
-- Mac credentials: an IAM user limited to write `snapshots/` and read `ops/`. An unattended job
-  needs a long-lived key; IAM Roles Anywhere avoids that at the cost of more setup.
+- The Mac needs a long-lived key for an IAM user; IAM Roles Anywhere would avoid that at the cost of more setup.
 
 ### Phase 5 — check (about 0.5 day)
 - Signed out, every path returns a redirect or 401 and no data.
@@ -148,7 +148,7 @@ Effort is a rough estimate for agent-assisted work.
 | Cognito, Lambda | 0 (free tiers) |
 | S3 | 0.05–0.30 |
 | API Gateway | under 0.05 |
-| Pipeline, build, image storage, logs | under 0.50 |
+| Pipeline, build, logs | under 0.50 |
 | **Total** | **under 1** |
 
 Prices were not checked against the AWS price list for a Region; confirm with the AWS Pricing Calculator.

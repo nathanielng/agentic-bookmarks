@@ -1,0 +1,32 @@
+# Run by the CodeBuild project in infra/pipeline.yaml (arm64, like the Lambda): test, package, deploy.
+version: 0.2
+phases:
+  install:
+    runtime-versions:
+      python: 3.13
+    commands:
+      # test against the versions that get deployed
+      - pip install --quiet --require-hashes -r infra/requirements.lock
+      - pip install --quiet pytest httpx boto3
+      - pip install --quiet --no-deps -e .
+  pre_build:
+    commands:
+      - python -m pytest tests/integration/test_auth.py tests/integration/test_cloud.py
+  build:
+    commands:
+      - bash infra/package.sh build/package
+      - python -I -S infra/smoke.py build/package
+      - |
+        set -eu
+        name="/$APP_STACK/web-token"
+        if ! TOKEN=$(aws ssm get-parameter --name "$name" --with-decryption --query Parameter.Value --output text 2>/dev/null); then
+          TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+          aws ssm put-parameter --name "$name" --type SecureString --value "$TOKEN" > /dev/null
+        fi
+        aws cloudformation package --template-file infra/app.yaml --s3-bucket "$ARTIFACT_BUCKET" --s3-prefix lambda \
+          --output-template-file build/app.packaged.yaml > /dev/null
+        aws cloudformation deploy --stack-name "$APP_STACK" --template-file build/app.packaged.yaml \
+          --capabilities CAPABILITY_NAMED_IAM --role-arn "$CFN_ROLE" --no-fail-on-empty-changeset \
+          --parameter-overrides BoundaryArn="$BOUNDARY_ARN" DataBucket="$DATA_BUCKET" ApiId="$API_ID" ApiUrl="$API_URL" \
+          CognitoDomain="$COGNITO_DOMAIN" UserPoolId="$USER_POOL_ID" ClientId="$CLIENT_ID" AuthUser="$AUTH_USER" \
+          WebToken="$TOKEN" DisplayTimeZone="$DISPLAY_TZ"

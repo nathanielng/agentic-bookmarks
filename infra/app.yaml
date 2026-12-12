@@ -1,0 +1,104 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  bmk cloud access, the part each push deploys: the web function and its route. Everything long-lived is in
+  infra/pipeline.yaml, which passes these parameters in (see infra/buildspec.yml).
+
+Parameters:
+  BoundaryArn: { Type: String }
+  DataBucket: { Type: String }
+  ApiId: { Type: String }
+  ApiUrl: { Type: String }
+  CognitoDomain: { Type: String }
+  UserPoolId: { Type: String }
+  ClientId: { Type: String }
+  AuthUser: { Type: String, NoEcho: true }
+  WebToken: { Type: String, NoEcho: true }
+  DisplayTimeZone: { Type: String, Default: Asia/Singapore }
+
+Resources:
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-web"
+      RetentionInDays: 14
+
+  WebRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-web-role"
+      PermissionsBoundary: !Ref BoundaryArn
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: "sts:AssumeRole" }
+      Policies:
+        - PolicyName: web
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "s3:GetObject"
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucket}/snapshots/*"
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucket}/ops/*"
+              - Effect: Allow
+                Action: "s3:PutObject"
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${DataBucket}/ops/*"
+              # without it, a key that doesn't exist yet reads as "access denied"
+              - Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${DataBucket}"
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !GetAtt LogGroup.Arn
+
+  WebFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-web"
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: bmk.lambda_handler.handler
+      Code: ../build/package # uploaded by `aws cloudformation package`
+      Role: !GetAtt WebRole.Arn
+      MemorySize: 1024
+      Timeout: 30
+      LoggingConfig: { LogGroup: !Ref LogGroup }
+      Environment:
+        Variables:
+          HOME: /tmp
+          BMK_MODE: cloud
+          BMK_AUTH: cognito
+          BMK_ENRICH: "false"
+          BMK_DISPLAY_TZ: !Ref DisplayTimeZone
+          BMK_SYNC_BUCKET: !Ref DataBucket
+          BMK_TOKEN: !Ref WebToken
+          BMK_PUBLIC_URL: !Ref ApiUrl
+          BMK_ALLOWED_HOSTS: !Select [2, !Split ["/", !Ref ApiUrl]]
+          BMK_COGNITO_DOMAIN: !Ref CognitoDomain
+          BMK_COGNITO_USER_POOL_ID: !Ref UserPoolId
+          BMK_COGNITO_CLIENT_ID: !Ref ClientId
+          BMK_AUTH_USER: !Ref AuthUser
+
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref ApiId
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt WebFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  Route:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ApiId
+      RouteKey: $default
+      Target: !Sub "integrations/${Integration}"
+
+  InvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WebFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/*"

@@ -190,8 +190,8 @@ to this Mac only.
 **Sign-in.** Otherwise cloud mode needs a Cognito session for everything but the sign-in pages, and lets in one
 user. It needs `uv pip install -e ".[cloud]"`, an app client without a secret that allows the authorization code
 flow with `openid email`, and `BMK_PUBLIC_URL`, `BMK_COGNITO_DOMAIN`, `BMK_COGNITO_USER_POOL_ID`,
-`BMK_COGNITO_CLIENT_ID` and `BMK_AUTH_USER` (your email or the user's `sub`). The user pool itself will come
-with the deployment templates (plan phase 4).
+`BMK_COGNITO_CLIENT_ID` and `BMK_AUTH_USER` (your email or the user's `sub`). Deploying creates all of
+this: see [infra/README.md](infra/README.md).
 
 ## MCP server
 

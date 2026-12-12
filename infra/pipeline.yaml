@@ -1,0 +1,357 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  bmk cloud access, the long-lived half (PLAN06): the data bucket, Cognito sign-in, the API address and the
+  pipeline that deploys infra/app.yaml on each push. Deployed by hand, never by the pipeline, so a push
+  cannot change who can sign in or how the bucket is protected.
+
+Parameters:
+  GitHubConnectionArn:
+    Type: String
+    AllowedPattern: "^arn:.+:connection/.+$"
+    Description: ARN of an AWS CodeConnections connection to GitHub, already authorized (status Available).
+  GitHubRepo:
+    Type: String
+    Default: nathanielng/agentic-bookmarks
+  GitHubBranch:
+    Type: String
+    Default: main
+  UserEmail:
+    Type: String
+    NoEcho: true
+    AllowedPattern: "^[^@ ]+@[^@ ]+\\.[^@ ]+$"
+    Description: The one person who may sign in. Cognito emails them a temporary password.
+  AppStackName:
+    Type: String
+    Default: bmk
+    AllowedPattern: "^[a-z][a-z0-9-]{1,20}$"
+  DisplayTimeZone:
+    Type: String
+    Default: Asia/Singapore
+
+Resources:
+  # ---------------------------------------------------------------- data
+  DataBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      VersioningConfiguration: { Status: Enabled }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: old-versions, Status: Enabled, NoncurrentVersionExpiration: { NoncurrentDays: 30 } }
+          # long enough for a Mac that has been off for months
+          - { Id: old-operations, Status: Enabled, Prefix: ops/, ExpirationInDays: 365 }
+
+  DataBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DataBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt DataBucket.Arn, !Sub "${DataBucket.Arn}/*"]
+            Condition:
+              Bool: { "aws:SecureTransport": "false" }
+
+  # For the IAM user (or role) the Mac syncs with: it publishes snapshots and reads operations, nothing else.
+  MacSyncPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Action: "s3:PutObject", Resource: !Sub "${DataBucket.Arn}/snapshots/*" }
+          - { Effect: Allow, Action: "s3:GetObject", Resource: !Sub "${DataBucket.Arn}/ops/*" }
+          - { Effect: Allow, Action: "s3:ListBucket", Resource: !GetAtt DataBucket.Arn }
+
+  # ---------------------------------------------------------------- address
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Ref AppStackName
+      ProtocolType: HTTP
+
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings: { ThrottlingBurstLimit: 30, ThrottlingRateLimit: 10 }
+
+  # ---------------------------------------------------------------- sign-in
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Ref AppStackName
+      UserPoolTier: LITE
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true }
+      UsernameAttributes: [email]
+      UsernameConfiguration: { CaseSensitive: false }
+      AutoVerifiedAttributes: [email]
+      MfaConfiguration: "ON"
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      Policies:
+        PasswordPolicy: { MinimumLength: 14, TemporaryPasswordValidityDays: 7 }
+      AccountRecoverySetting:
+        RecoveryMechanisms: [{ Name: verified_email, Priority: 1 }]
+
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      # unique per stack without putting the account number in the address
+      Domain: !Sub
+        - "bmk-${Suffix}"
+        - Suffix: !Select [0, !Split ["-", !Select [2, !Split ["/", !Ref "AWS::StackId"]]]]
+      ManagedLoginVersion: 1
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: web
+      GenerateSecret: false
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      CallbackURLs: [!Sub "${HttpApi.ApiEndpoint}/auth/callback"]
+      LogoutURLs: [!Sub "${HttpApi.ApiEndpoint}/auth/signed-out"]
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      IdTokenValidity: 12
+      AccessTokenValidity: 1
+      RefreshTokenValidity: 1
+      TokenValidityUnits: { IdToken: hours, AccessToken: hours, RefreshToken: days }
+
+  User:
+    Type: AWS::Cognito::UserPoolUser
+    Properties:
+      UserPoolId: !Ref UserPool
+      Username: !Ref UserEmail
+      DesiredDeliveryMediums: [EMAIL]
+      UserAttributes:
+        - { Name: email, Value: !Ref UserEmail }
+        - { Name: email_verified, Value: "true" }
+
+  # ---------------------------------------------------------------- pipeline
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire, Status: Enabled, ExpirationInDays: 30 }
+
+  ArtifactBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt ArtifactBucket.Arn, !Sub "${ArtifactBucket.Arn}/*"]
+            Condition:
+              Bool: { "aws:SecureTransport": "false" }
+
+  # The most the web function's role may ever do, whatever a pushed template gives it.
+  WebRoleBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Action: "s3:GetObject", Resource: [!Sub "${DataBucket.Arn}/snapshots/*", !Sub "${DataBucket.Arn}/ops/*"] }
+          - { Effect: Allow, Action: "s3:PutObject", Resource: !Sub "${DataBucket.Arn}/ops/*" }
+          - { Effect: Allow, Action: "s3:ListBucket", Resource: !GetAtt DataBucket.Arn }
+          - Effect: Allow
+            Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+            Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AppStackName}-web:*"
+
+  # CloudFormation service role for the app stack: the only identity a push acts through.
+  CfnServiceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: cloudformation.amazonaws.com }, Action: "sts:AssumeRole" }
+      Policies:
+        - PolicyName: app-stack-resources
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "lambda:*"
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AppStackName}-web"
+              - Effect: Allow
+                Action: "s3:GetObject"
+                Resource: !Sub "${ArtifactBucket.Arn}/*"
+              - Effect: Allow
+                Action: ["apigateway:GET", "apigateway:POST", "apigateway:PATCH", "apigateway:DELETE"]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${HttpApi}/integrations"
+                  - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${HttpApi}/integrations/*"
+                  - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${HttpApi}/routes"
+                  - !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${HttpApi}/routes/*"
+              # The role can only be created or given permissions with the boundary attached.
+              - Effect: Allow
+                Action: ["iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy"]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-web-role"
+                Condition:
+                  ArnEquals: { "iam:PermissionsBoundary": !Ref WebRoleBoundary }
+              - Effect: Allow
+                Action: ["iam:DeleteRole", "iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:TagRole", "iam:UntagRole", "iam:UpdateAssumeRolePolicy"]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-web-role"
+              - Effect: Allow
+                Action: "iam:PassRole"
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-web-role"
+                Condition:
+                  StringEquals: { "iam:PassedToService": lambda.amazonaws.com }
+              - Effect: Allow
+                Action: ["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:TagResource", "logs:UntagResource", "logs:ListTagsForResource", "logs:GetDataProtectionPolicy", "logs:DescribeIndexPolicies"]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AppStackName}-web*"
+              - Effect: Allow
+                Action: ["logs:DescribeLogGroups", "logs:DescribeResourcePolicies"]
+                Resource: "*"
+
+  BuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: codebuild.amazonaws.com }, Action: "sts:AssumeRole" }
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/*"
+              - Effect: Allow
+                Action: ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject", "s3:GetBucketLocation"]
+                Resource: [!GetAtt ArtifactBucket.Arn, !Sub "${ArtifactBucket.Arn}/*"]
+              - Effect: Allow
+                Action:
+                  - "cloudformation:CreateChangeSet"
+                  - "cloudformation:DescribeChangeSet"
+                  - "cloudformation:ExecuteChangeSet"
+                  - "cloudformation:DeleteChangeSet"
+                  - "cloudformation:DescribeStacks"
+                  - "cloudformation:DescribeStackEvents"
+                  - "cloudformation:GetTemplateSummary"
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*"
+              - Effect: Allow
+                Action: "iam:PassRole"
+                Resource: !GetAtt CfnServiceRole.Arn
+              # The web app's write token, made by the first build.
+              - Effect: Allow
+                Action: ["ssm:GetParameter", "ssm:PutParameter"]
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AppStackName}/web-token"
+
+  DeployProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Sub "${AWS::StackName}-deploy"
+      ServiceRole: !GetAtt BuildRole.Arn
+      TimeoutInMinutes: 20
+      Artifacts: { Type: CODEPIPELINE }
+      Source: { Type: CODEPIPELINE, BuildSpec: infra/buildspec.yml }
+      Environment:
+        Type: ARM_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/amazonlinux-aarch64-standard:3.0
+        EnvironmentVariables:
+          - { Name: APP_STACK, Value: !Ref AppStackName }
+          - { Name: ARTIFACT_BUCKET, Value: !Ref ArtifactBucket }
+          - { Name: CFN_ROLE, Value: !GetAtt CfnServiceRole.Arn }
+          - { Name: BOUNDARY_ARN, Value: !Ref WebRoleBoundary }
+          - { Name: DATA_BUCKET, Value: !Ref DataBucket }
+          - { Name: API_ID, Value: !Ref HttpApi }
+          - { Name: API_URL, Value: !GetAtt HttpApi.ApiEndpoint }
+          - { Name: COGNITO_DOMAIN, Value: !Sub "${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com" }
+          - { Name: USER_POOL_ID, Value: !Ref UserPool }
+          - { Name: CLIENT_ID, Value: !Ref UserPoolClient }
+          - { Name: AUTH_USER, Value: !Ref UserEmail }
+          - { Name: DISPLAY_TZ, Value: !Ref DisplayTimeZone }
+
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: codepipeline.amazonaws.com }, Action: "sts:AssumeRole" }
+      Policies:
+        - PolicyName: pipeline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject", "s3:GetBucketLocation"]
+                Resource: [!GetAtt ArtifactBucket.Arn, !Sub "${ArtifactBucket.Arn}/*"]
+              - Effect: Allow
+                Action: ["codeconnections:UseConnection", "codestar-connections:UseConnection"]
+                Resource: !Ref GitHubConnectionArn
+              - Effect: Allow
+                Action: ["codebuild:StartBuild", "codebuild:BatchGetBuilds"]
+                Resource: !GetAtt DeployProject.Arn
+
+  Pipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      Name: !Ref AWS::StackName
+      PipelineType: V2
+      RoleArn: !GetAtt PipelineRole.Arn
+      ArtifactStore: { Type: S3, Location: !Ref ArtifactBucket }
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: GitHub
+              ActionTypeId: { Category: Source, Owner: AWS, Provider: CodeStarSourceConnection, Version: "1" }
+              Configuration:
+                ConnectionArn: !Ref GitHubConnectionArn
+                FullRepositoryId: !Ref GitHubRepo
+                BranchName: !Ref GitHubBranch
+                DetectChanges: "true"
+              OutputArtifacts: [{ Name: Source }]
+        - Name: Deploy
+          Actions:
+            - Name: TestAndDeploy
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: "1" }
+              Configuration: { ProjectName: !Ref DeployProject }
+              InputArtifacts: [{ Name: Source }]
+
+Outputs:
+  AppUrl:
+    Value: !GetAtt HttpApi.ApiEndpoint
+  DataBucketName:
+    Description: BMK_SYNC_BUCKET on the Mac
+    Value: !Ref DataBucket
+  MacSyncPolicyArn:
+    Value: !Ref MacSyncPolicy
+  UserPoolId:
+    Value: !Ref UserPool
+  PipelineName:
+    Value: !Ref Pipeline
