@@ -5,6 +5,7 @@ const TOKEN = document.querySelector('meta[name="bmk-token"]').content;
 // Cloud mode: a copy of the library; scanning, fetching, imports, merges and AI stay on the Mac.
 const CLOUD = document.querySelector('meta[name="bmk-mode"]')?.content === "cloud";
 document.body.classList.toggle("cloud", CLOUD);
+document.body.classList.toggle("signed-in", document.querySelector('meta[name="bmk-auth"]')?.content === "on");
 const APPROXIMATE = new Set(["first_seen_initial", "file_birthtime", "file_mtime"]);
 const VIEW_LABELS = {
   inbox: "Inbox",
@@ -70,6 +71,7 @@ async function api(method, path, body) {
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(path, opts);
+  if (res.status === 401 && CLOUD) location.reload(); // the session ended: reloading goes to sign-in
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(typeof data.detail === "string" ? data.detail : `HTTP ${res.status}`);

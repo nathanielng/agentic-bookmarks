@@ -85,7 +85,7 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--bg-alt); padding
 .sidebar .count { color: var(--muted); font-weight: normal; font-variant-numeric: tabular-nums; }
 .sidebar #sources a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .version { color: var(--muted); font-size: 11px; margin: 24px 8px 0; }
-body.cloud .local-only, body:not(.cloud) .cloud-only { display: none !important; }
+body.cloud .local-only, body:not(.cloud) .cloud-only, body:not(.signed-in) .auth-only { display: none !important; }
 .snapshot { color: var(--muted); font-size: 12px; white-space: nowrap; }
 
 main { flex: 1; min-width: 0; padding: 0 16px 24px; }

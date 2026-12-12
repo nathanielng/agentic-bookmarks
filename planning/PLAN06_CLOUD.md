@@ -1,6 +1,6 @@
 # Cloud access — serverless, Mac stays the master
 
-*12 Dec 2026 · Phases 1–2 built; phases 3–5 not yet. Extends PLAN05 §9 (storage, backup and sync).*
+*12 Dec 2026 · Phases 1–3 built; phases 4–5 not yet. Extends PLAN05 §9 (storage, backup and sync).*
 
 ## 1. Goal
 
@@ -112,15 +112,20 @@ Effort is a rough estimate for agent-assisted work.
 - Tried on the Mac with a folder store; with 765 bookmarks the snapshot is 5.4 MB and the first request takes 0.1 s
   (plus the S3 download on Lambda).
 
-### Phase 3 — login (about 1 day)
-- User pool: **self-sign-up off**, TOTP MFA required, one user.
-- Authorization code flow with PKCE; session cookie `HttpOnly`, `Secure`, `SameSite=Lax`.
-- Deny by default for every path, static files included. Verify token signature, issuer, audience and expiry,
-  and accept only the configured user.
+### Phase 3 — login (built 12 Dec 2026; not yet tried against a real user pool)
+- `bmk/auth.py`: authorization code flow with PKCE (public app client, so no client secret).
+- The session is the ID token in a `__Host-` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`), checked on every
+  request: signature, issuer, audience, expiry, and the one permitted user (`BMK_AUTH_USER`). No server-side
+  session or signing secret. Signing out removes the cookie; a copied token would work until it expires.
+- Deny by default for every path, static files included; `/auth/*` is the only exception.
 - On an expired session, the UI reloads to sign in again.
-- Tests for each way in: no cookie, expired, wrong issuer, wrong user.
+- `BMK_AUTH=off` is for trying cloud mode on the Mac, and then only localhost is accepted.
 
 ### Phase 4 — infrastructure and pipeline (about 1 day)
+- User pool: self-sign-up off, TOTP MFA required, one user. App client without a secret, code flow only,
+  `openid email`, callback `/auth/callback`, sign-out `/auth/signed-out`, ID token valid for 12 hours.
+- The Lambda gets `BMK_PUBLIC_URL`, the `BMK_COGNITO_*` settings, `BMK_AUTH_USER`, `BMK_TOKEN` and
+  `BMK_ALLOWED_HOSTS`. A readiness check can use `/auth/signed-out`.
 - `infra/app.yaml`: bucket (public access blocked, encrypted, versioned, old versions expire), Lambda, HTTP API
   with throttling, Cognito, log retention.
 - `infra/pipeline.yaml`: adapted from the sg-transport pipeline (GitHub connection, scoped CloudFormation role),

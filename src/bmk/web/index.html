@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="bmk-token" content="{{BMK_TOKEN}}">
   <meta name="bmk-mode" content="{{BMK_MODE}}">
+  <meta name="bmk-auth" content="{{BMK_AUTH}}">
   <title>Bookmarks</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
@@ -35,6 +36,7 @@
         <button data-export="json" class="local-only" title="Everything, restorable with bmk import-backup">Full backup (.json)</button>
       </div>
     </details>
+    <a class="button auth-only" href="/auth/logout">Sign out</a>
   </header>
   <div id="banner" class="banner" hidden></div>
   <div class="layout">

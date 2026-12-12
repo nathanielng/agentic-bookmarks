@@ -6,7 +6,8 @@ Protection against other local web pages:
   index.html; a cross-origin page can neither read that page nor send the custom header (no CORS).
 
 Cloud mode (BMK_MODE=cloud, see bmk.cloud) serves a copy of the library: only the routes in CLOUD_ROUTES
-answer, and the token comes from BMK_TOKEN so that every instance has the same one. There is no login yet.
+answer, and the token comes from BMK_TOKEN so that every instance has the same one. Every path except the
+sign-in pages needs a Cognito session (bmk.auth).
 """
 
 import re
@@ -34,9 +35,19 @@ from .sync.store import StoreError, open_store
 TOKEN_HEADER = "X-BMK-Token"
 WRITE_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
 MAX_UPLOAD = 50 * 1024 * 1024
+LOCAL_HOSTS = ["127.0.0.1", "localhost", "testserver"]
+# Sent with every cloud response: nothing is kept by caches, framed, or leaked as a referrer.
+CLOUD_HEADERS = {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Strict-Transport-Security": "max-age=31536000",
+}
 # Everything cloud mode answers; anything else is refused. Full backup (export?format=json) is refused too.
 CLOUD_ROUTES = [(set(methods.split()), re.compile(path)) for methods, path in (
     ("GET HEAD", r"/|/static/.+"),
+    ("GET", r"/auth/(login|callback|logout|signed-out)"),
     ("GET", r"/api/(health|meta|categories|runs|export|doctor)|/api/runs/\d+/items"),
     ("GET POST", r"/api/bookmarks"),
     ("GET PATCH DELETE", r"/api/bookmarks/\d+"),
@@ -65,18 +76,30 @@ def _worker_class():
     return Worker
 
 
-def create_app(config: Config | None = None, background: bool = False, store=None) -> FastAPI:
+def create_app(config: Config | None = None, background: bool = False, store=None, auth=None) -> FastAPI:
     """`background` runs the enrichment worker in a thread (bmk serve); tests leave it off."""
     config = config or get_config()
     if config.mode not in ("local", "cloud"):
         raise ValueError("BMK_MODE must be local or cloud")
     replica = None
+    if config.mode != "cloud":
+        auth = None
     if config.mode == "cloud":
         from .cloud import Replica
 
         if not config.cloud_token:
             raise ValueError("cloud mode needs BMK_TOKEN: a long random secret, the same on every instance")
         token = config.cloud_token
+        if config.auth not in ("cognito", "off"):
+            raise ValueError("BMK_AUTH must be cognito or off")
+        if config.auth == "off":
+            auth = None
+        elif auth is None:
+            try:
+                from .auth import Auth
+            except ImportError as exc:
+                raise ValueError('sign-in needs the "cloud" extra: uv pip install -e ".[cloud]"') from exc
+            auth = Auth(config)
         replica = Replica(config, store or open_store(config))
     else:
         token = load_token(config)
@@ -103,15 +126,32 @@ def create_app(config: Config | None = None, background: bool = False, store=Non
         kick()
 
     app = FastAPI(title="bmk", version=__version__, docs_url=None, redoc_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", *config.allowed_hosts])
+    # Without sign-in the cloud copy answers to this machine only, whatever BMK_ALLOWED_HOSTS says.
+    open_cloud = replica is not None and auth is None
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS if open_cloud else [*LOCAL_HOSTS, *config.allowed_hosts])
     app.state.replica = replica
 
     @app.exception_handler(StoreError)
     async def store_unreachable(request: Request, exc: StoreError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=503)
 
+    if auth is not None:
+        app.include_router(auth.router())
+
     @app.middleware("http")
-    async def require_token(request: Request, call_next):
+    async def guard(request: Request, call_next):
+        response = await check(request, call_next)
+        if replica is not None:
+            response.headers.update(CLOUD_HEADERS)
+        return response
+
+    async def check(request: Request, call_next):
+        # Deny by default: without a session nothing answers but the sign-in pages.
+        if auth is not None:
+            from .auth import PUBLIC_PATHS
+
+            if request.url.path not in PUBLIC_PATHS and not await run_in_threadpool(auth.signed_in, request):
+                return auth.challenge(request)
         if request.method in WRITE_METHODS and request.url.path.startswith("/api/"):
             if not secrets.compare_digest(request.headers.get(TOKEN_HEADER, ""), token):
                 return JSONResponse({"detail": "missing or wrong API token"}, status_code=403)
@@ -144,7 +184,7 @@ def create_app(config: Config | None = None, background: bool = False, store=Non
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index() -> str:
         html = (web_dir / "index.html").read_text(encoding="utf-8")
-        return html.replace("{{BMK_TOKEN}}", token).replace("{{BMK_VERSION}}", __version__).replace("{{BMK_MODE}}", config.mode)
+        return html.replace("{{BMK_TOKEN}}", token).replace("{{BMK_VERSION}}", __version__).replace("{{BMK_MODE}}", config.mode).replace("{{BMK_AUTH}}", "on" if auth else "off")
 
     class _Fresh(StaticFiles):
         """Make the browser re-check the UI files each time (cheap: they are local), so an update shows at once."""

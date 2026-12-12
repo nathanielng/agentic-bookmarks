@@ -43,10 +43,17 @@ class Config:
     poll_interval: int = field(default_factory=lambda: int(os.getenv("BMK_POLL_INTERVAL", "1800")))
     port: int = field(default_factory=lambda: int(os.getenv("BMK_PORT", "8765")))
     # "cloud" serves a copy of a published snapshot and records changes for the Mac (PLAN06); needs
-    # BMK_SYNC_BUCKET and BMK_TOKEN. BMK_ALLOWED_HOSTS adds host names the web app answers to.
+    # BMK_SYNC_BUCKET, BMK_TOKEN and the sign-in settings. BMK_ALLOWED_HOSTS adds host names the web app answers to.
     mode: str = field(default_factory=lambda: os.getenv("BMK_MODE", "local").strip().lower())
     allowed_hosts: list[str] = field(default_factory=lambda: _env_list("BMK_ALLOWED_HOSTS"))
     cloud_token: str | None = field(default_factory=lambda: os.getenv("BMK_TOKEN") or None)
+    # Cloud sign-in. "off" is for trying cloud mode on this Mac: it then answers to localhost only.
+    auth: str = field(default_factory=lambda: os.getenv("BMK_AUTH", "cognito").strip().lower())
+    public_url: str | None = field(default_factory=lambda: os.getenv("BMK_PUBLIC_URL") or None)
+    cognito_domain: str | None = field(default_factory=lambda: os.getenv("BMK_COGNITO_DOMAIN") or None)
+    cognito_user_pool_id: str | None = field(default_factory=lambda: os.getenv("BMK_COGNITO_USER_POOL_ID") or None)
+    cognito_client_id: str | None = field(default_factory=lambda: os.getenv("BMK_COGNITO_CLIENT_ID") or None)
+    auth_user: str | None = field(default_factory=lambda: os.getenv("BMK_AUTH_USER") or None)  # sub or email
     # Enrichment (CG3): fetch pages for titles, summaries and text. Off means nothing is fetched.
     enrich: bool = field(default_factory=lambda: _env_bool("BMK_ENRICH", True))
     # Seconds of enrichment after each `bmk ingest` (and so after each background scan); 0 disables it.

@@ -180,12 +180,18 @@ records your changes for the next sync to apply. To try it with a folder in plac
 ```bash
 export BMK_SYNC_BUCKET=file://$HOME/.local/share/bmk/sync
 bmk sync
-BMK_MODE=cloud BMK_TOKEN=$(openssl rand -hex 32) bmk serve --port 8799
+BMK_MODE=cloud BMK_AUTH=off BMK_TOKEN=$(openssl rand -hex 32) bmk serve --port 8799
 ```
 
 You can read, search, keep, star, trash, restore, edit titles and remarks, set categories and add URLs.
-Scanning, fetching, imports, duplicates, AI and the full backup stay on the Mac. There is no login yet
-(plan phase 3), so don't expose it to a network.
+Scanning, fetching, imports, duplicates, AI and the full backup stay on the Mac. With `BMK_AUTH=off` it answers
+to this Mac only.
+
+**Sign-in.** Otherwise cloud mode needs a Cognito session for everything but the sign-in pages, and lets in one
+user. It needs `uv pip install -e ".[cloud]"`, an app client without a secret that allows the authorization code
+flow with `openid email`, and `BMK_PUBLIC_URL`, `BMK_COGNITO_DOMAIN`, `BMK_COGNITO_USER_POOL_ID`,
+`BMK_COGNITO_CLIENT_ID` and `BMK_AUTH_USER` (your email or the user's `sub`). The user pool itself will come
+with the deployment templates (plan phase 4).
 
 ## MCP server
 

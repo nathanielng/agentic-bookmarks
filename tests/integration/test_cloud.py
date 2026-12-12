@@ -54,7 +54,7 @@ def cloud(tmp_path, store):
     def make(**overrides) -> TestClient:
         config = Config()
         config.db_path = tmp_path / "not-used" / "library.db"
-        config.mode, config.cloud_token = "cloud", "cloud-secret"
+        config.mode, config.cloud_token, config.auth = "cloud", "cloud-secret", "off"
         for name, value in overrides.items():
             setattr(config, name, value)
         app = create_app(config, store=overrides.get("store", store))
@@ -163,9 +163,9 @@ def test_bad_requests_store_nothing(config, lib, store, cloud):
 
 def test_hosts_and_settings(config, lib, store, cloud):
     mac_sync(config, store)
-    web = cloud(allowed_hosts=["bookmarks.example.com"])
-    assert web.get("/api/health", headers={"Host": "bookmarks.example.com"}).status_code == 200
-    assert web.get("/api/health", headers={"Host": "evil.example.com"}).status_code == 400
+    web = cloud(allowed_hosts=["bookmarks.example.com"])  # sign-in is off here, so only this machine
+    assert web.get("/api/health").status_code == 200
+    assert web.get("/api/health", headers={"Host": "bookmarks.example.com"}).status_code == 400
     with pytest.raises(ValueError, match="BMK_TOKEN"):
         cloud(cloud_token=None)
     with pytest.raises(ValueError, match="BMK_MODE"):
