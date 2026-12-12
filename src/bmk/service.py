@@ -37,6 +37,7 @@ BACKUP_TABLES = (
     "merges",
     "not_duplicates",
     "duplicate_candidates",
+    "applied_ops",
 )
 
 _SELECT_BOOKMARK = "SELECT b.*, COALESCE(b.url_resolved, b.url_original) AS url FROM bookmarks b"
@@ -357,6 +358,15 @@ class Library:
         return row["outcome"], row["bookmark_id"]
 
     # ------------------------------------------------------------------ read
+
+    def resolve(self, bookmark_id: int, url_canonical: str) -> int | None:
+        """The live id of a bookmark another copy of the library calls `bookmark_id`: the id if it still has
+        that address, else whatever has the address now. Merges are followed."""
+        row = self.conn.execute("SELECT * FROM bookmarks WHERE id = ?", (bookmark_id,)).fetchone()
+        if row is not None and row["url_canonical"] == url_canonical:
+            return self._follow_merges(row)["id"]
+        found, _ = self._find_bookmark(url_canonical)
+        return found["id"] if found is not None else None
 
     def get(self, bookmark_id: int) -> dict[str, Any]:
         row = _row(self.conn.execute(f"{_SELECT_BOOKMARK} WHERE b.id=?", (bookmark_id,)).fetchone())

@@ -1134,7 +1134,7 @@ async function loadCategories() {
       el("div", { class: "inline" },
         el("button", { disabled: !ready, title: "The local LLM reads a sample of titles and proposes 8–15 categories",
           onclick: () => startAI("taxonomy") }, categories.length ? "Suggest more categories with AI" : "Suggest categories with AI"),
-        el("button", { disabled: !ready || !categories.length, title: "The local decision model picks a category for each uncategorised bookmark",
+        el("button", { disabled: !ready || !categories.length, title: "The classifier picks a category for each uncategorised bookmark",
           onclick: () => startAI("categorize") }, `Categorise ${uncategorised} uncategorised with AI`),
         rate && uncategorised ? el("span", { class: "muted", title: `From job ${rate.job}: ${rate.seconds_per_item} s per bookmark${rate.tokens_per_item ? `, ${rate.tokens_per_item} input tokens each` : ""}` },
           `≈ ${duration(uncategorised * rate.seconds_per_item)} on ${rate.hardware}`) : null,

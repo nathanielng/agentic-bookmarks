@@ -7,12 +7,13 @@ them; the API serves them to the UI's Health panel.
 import importlib.util
 import stat
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from . import db as dbmod
 from . import launchd
 from .config import Config
 from .ingest.cloudtabs import FDA_HELP, CloudTabsError, CloudTabsPermissionDenied, locate, read_tabs, snapshot
+from .sync.run import read_state
 from .timeutil import parse_iso
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -127,6 +128,25 @@ def check_enrichment(config: Config) -> Check:
     return Check(name, OK, detail)
 
 
+def check_sync(config: Config) -> Check:
+    name = "Cloud sync"
+    state = read_state(config)
+    if state.get("location") != config.sync_bucket:
+        return Check(name, WARN, f"nothing published to {config.sync_bucket} yet", "Run: bmk sync")
+    age = datetime.now(UTC) - parse_iso(state["published_at"])
+    detail = f"{config.sync_bucket} · snapshot published {int(age.total_seconds() // 3600)} h ago"
+    conn = dbmod.connect(config.db_path)
+    try:
+        failed = conn.execute("SELECT COUNT(*) FROM applied_ops WHERE outcome = 'failed'").fetchone()[0]
+    finally:
+        conn.close()
+    if failed:
+        return Check(name, WARN, f"{detail} · {failed} cloud changes could not be applied", "See the applied_ops table in the library.")
+    if age > timedelta(days=2):
+        return Check(name, WARN, detail, "Check the background scan's log, or run: bmk sync")
+    return Check(name, OK, detail)
+
+
 def run_checks(config: Config, run: launchd.Runner | None = None) -> list[Check]:
     database = check_database(config)
     checks = [database, check_cloudtabs(config)]
@@ -135,4 +155,6 @@ def run_checks(config: Config, run: launchd.Runner | None = None) -> list[Check]
     checks += [check_agent(run), check_web()]
     if database.status != FAIL:
         checks.append(check_enrichment(config))
+        if config.sync_bucket:
+            checks.append(check_sync(config))
     return checks

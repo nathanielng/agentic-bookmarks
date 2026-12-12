@@ -1,6 +1,7 @@
 """launchd agent that polls iCloud Tabs in the background (PLAN05 §4.2).
 
-The agent runs `python -m bmk ingest cloudtabs` every `poll_interval` seconds. Full Disk Access must be
+The agent runs `python -m bmk ingest cloudtabs` (or `bmk sync`, when BMK_SYNC_BUCKET is set) every
+`poll_interval` seconds. Full Disk Access must be
 granted to the interpreter launchd starts (the resolved binary, not the venv symlink), which is why
 `interpreter()` is reported by `bmk launchd install` and `bmk doctor`.
 """
@@ -43,7 +44,7 @@ def render_plist(config: Config, python: str | None = None, env: dict[str, str] 
     passthrough["BMK_DB_PATH"] = str(config.db_path)
     data = {
         "Label": LABEL,
-        "ProgramArguments": [python or sys.executable, "-m", "bmk", "ingest", "cloudtabs"],
+        "ProgramArguments": [python or sys.executable, "-m", "bmk", *(["sync"] if config.sync_bucket else ["ingest", "cloudtabs"])],
         "StartInterval": config.poll_interval,
         "RunAtLoad": True,
         "ProcessType": "Background",

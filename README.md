@@ -150,6 +150,29 @@ bmk changeset list | revert 3
 bmk categories add "Recipes" -d "Cooking and food."
 ```
 
+**Categorising on Amazon Bedrock instead.** `BMK_CATEGORIZER=bedrock` (with `uv pip install -e ".[bedrock]"`
+and AWS credentials) uses a hosted model rather than the local decision model: Qwen3 32B
+(`qwen.qwen3-32b-v1:0`) unless `BMK_BEDROCK_MODEL` says otherwise. The title, address, summary and start of
+the page text of each bookmark are then sent to Bedrock. Its confidence is the model's own estimate, not a
+calibrated probability, so everything waits for review until you set `BMK_BEDROCK_AUTO_APPROVE_MIN`; check
+`bmk ai review-stats` first. The category list is still proposed by the local LLM.
+
+Models AWS sells itself (Qwen, Amazon Nova, gpt-oss) are billed as Bedrock usage. Claude is billed through AWS
+Marketplace, which promotional credits often don't cover.
+
+## Cloud sync (in progress)
+
+Phase 1 of [planning/PLAN06_CLOUD.md](planning/PLAN06_CLOUD.md): the Mac side. There is no cloud app yet.
+
+```bash
+uv pip install -e ".[sync]"
+BMK_SYNC_BUCKET=file:///tmp/bmk-sync bmk sync --no-scan   # a folder, to try it without AWS
+```
+
+`bmk sync` applies changes made in the cloud, scans iCloud Tabs, fetches pages, categorises bookmarks it
+hasn't looked at yet, and publishes a snapshot if anything changed. With `BMK_SYNC_BUCKET` set when you run
+`bmk launchd install`, the background scan runs it instead of `bmk ingest cloudtabs`.
+
 ## MCP server
 
 `bmk mcp` serves the library to Claude (or any MCP client) over stdio. Register it with Claude Code:
@@ -270,4 +293,6 @@ Environment variables (see `.env.example` for the full list; all optional):
 | `BMK_ENRICH` | `true` | Fetch pages after a scan |
 | `BMK_FETCH_CONCURRENCY` / `BMK_PROCESS_BUDGET` | `8` / `300` | Parallel fetches / seconds per scan |
 | `BMK_AUTO_APPROVE_MIN` | `0.9` | Auto-apply AI categories at or above this confidence; `0` = review all |
+| `BMK_CATEGORIZER` | `local` | `local` decision model or `bedrock` (Qwen3 32B) |
+| `BMK_SYNC_BUCKET` | unset | S3 bucket or `file:///folder` for `bmk sync` |
 | `BMK_MCP_ALLOW_WRITES` | `false` | Let MCP clients add, edit, keep, star, trash |

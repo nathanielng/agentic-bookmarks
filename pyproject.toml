@@ -22,6 +22,9 @@ macos = ["pyobjc-framework-Cocoa>=10.3"]
 # dependencies are only for CUDA, and the llama.cpp client uses the standard library. See scripts/install-ai.sh.
 ai = ["mlx-lm>=0.31", "huggingface-hub>=1.0"]
 mcp = ["mcp>=2.3"]
+# Cloud sync (PLAN06), and categorisation on Amazon Bedrock (BMK_CATEGORIZER=bedrock).
+sync = ["boto3>=1.40"]
+bedrock = ["boto3>=1.40", "anthropic[bedrock]>=2.0"]  # anthropic only for Claude model IDs
 browser = ["playwright>=1.48"]
 gmail = ["google-api-python-client>=2.150", "google-auth-oauthlib>=1.2"]
 dev = ["bmk[web,enrich]", "pytest>=8.3", "respx>=0.21", "httpx>=0.27"]

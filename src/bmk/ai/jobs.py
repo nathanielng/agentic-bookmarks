@@ -223,7 +223,7 @@ def claim(lib: Library, job_id: int | None = None) -> dict[str, Any] | None:
 def execute(lib: Library, config, job: dict[str, Any], *, choose=None, generator=None,
             on_progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:  # fmt: skip
     """Run a claimed job to its end (or pause); returns the job as it ended."""
-    from . import categorize, taxonomy
+    from . import categorize, classifier, taxonomy
 
     job_id, params = job["id"], job["params"]
     say = on_progress or (lambda _job: None)
@@ -262,6 +262,7 @@ def execute(lib: Library, config, job: dict[str, Any], *, choose=None, generator
 
             r = categorize.run(lib, config, choose, recheck_ai=params.get("recheck_ai", False), ids=params.get("ids"),
                                limit=params.get("limit"), author=job["author"], changeset_id=job["changeset_id"],
+                               new_only=params.get("new_only", False),
                                on_progress=progress, should_stop=should_stop)  # fmt: skip
             errors = before_errors + r.errors
             if r.changeset_id is None:
@@ -275,10 +276,11 @@ def execute(lib: Library, config, job: dict[str, Any], *, choose=None, generator
                     _set(lib, job_id, state="cancelled", control=None, finished_at=now_utc(), message="cancelled")
                     _close_changeset(lib, r.changeset_id)
             else:
-                if config.auto_approve_min > 0:
-                    auto = changesets.auto_apply(lib, r.changeset_id, config.auto_approve_min)
+                proposed = lib.conn.execute("SELECT status FROM changesets WHERE id=?", (r.changeset_id,)).fetchone()[0]
+                if (threshold := classifier.auto_approve_min(config)) > 0 and proposed == "pending":  # not an empty one
+                    auto = changesets.auto_apply(lib, r.changeset_id, threshold)
                     lib.conn.execute("UPDATE changesets SET summary = summary || ? WHERE id=?",
-                                     (f"; {auto['applied']} applied automatically (≥ {config.auto_approve_min:.0%}), {auto['left']} left to review", r.changeset_id))  # fmt: skip
+                                     (f"; {auto['applied']} applied automatically (≥ {threshold:.0%}), {auto['left']} left to review", r.changeset_id))  # fmt: skip
                 summary = lib.conn.execute("SELECT summary FROM changesets WHERE id=?", (r.changeset_id,)).fetchone()[0]
                 _set(lib, job_id, state="succeeded_with_errors" if errors else "succeeded", changeset_id=r.changeset_id,
                      done=before_done + r.processed, total=before_done + r.total, errors=errors, message=summary,

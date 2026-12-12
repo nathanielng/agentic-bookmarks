@@ -1,16 +1,18 @@
-"""Pass 2: the decision model assigns each bookmark one of the fixed categories (PLAN03 §11.2).
+"""Pass 2: the classifier (by default the local decision model) assigns each bookmark one of the fixed categories (PLAN03 §11.2).
 
 The question is a choice over the categories plus 'other'; the answer is a calibrated probability per
 category, so the confidence is meaningful and the review can approve above a threshold. Bookmarks whose
 category you set are never proposed; 'other' leaves a bookmark uncategorised.
 """
 
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from .. import changesets
 from ..service import Library
+from . import classifier
 
 PROMPT_VERSION = "categorize-v1"
 OTHER = "other"
@@ -28,10 +30,19 @@ def state_text(row) -> str:
     return "\n".join(parts)
 
 
+def category_key(lib: Library) -> str:
+    """Identifies the category list; it changes when a category is added, removed, renamed or reworded."""
+    cats = sorted((c["name"], c["description"] or "") for c in lib.categories())
+    return hashlib.sha256(json.dumps(cats).encode()).hexdigest()[:16]
+
+
 def candidates(lib: Library, recheck_ai: bool = False, ids: list[int] | None = None, limit: int | None = None,
-               exclude_changeset: int | None = None) -> list:  # fmt: skip
+               exclude_changeset: int | None = None, new_only: bool = False) -> list:  # fmt: skip
     """Live bookmarks without a category (and, with recheck_ai, those the AI categorised), skipping ones the
-    user categorised and ones already waiting in a pending proposal."""
+    user categorised and ones already waiting in a pending proposal.
+
+    `new_only` (scheduled runs) also skips bookmarks already classified against today's category list,
+    whatever came of it, and ones whose page hasn't been fetched yet."""
     who = "(b.category_id IS NULL OR b.category_assigned_by = 'ai')" if recheck_ai else "b.category_id IS NULL"
     sql = (
         "SELECT b.*, COALESCE(b.url_resolved, b.url_original) AS url FROM bookmarks b"
@@ -40,6 +51,12 @@ def candidates(lib: Library, recheck_ai: bool = False, ids: list[int] | None = N
         "   WHERE i.bookmark_id = b.id AND i.op = 'set_category' AND c.status IN ('running', 'pending', 'partial') AND i.decision IN ('pending', 'approved'))"
     )
     args: list = []
+    if new_only:
+        sql += " AND COALESCE(b.classified_for, '') != ?"
+        args.append(category_key(lib))
+        if lib.config.enrich:  # wait for the first fetch, so the page's text is classified, not just its title
+            sql += (" AND NOT EXISTS (SELECT 1 FROM processing_jobs p WHERE p.bookmark_id = b.id AND p.kind = 'enrich'"
+                    " AND p.state IN ('pending', 'leased') AND p.attempts = 0)")  # fmt: skip
     if exclude_changeset is not None:  # resuming: also skip what this run already looked at
         sql += " AND b.id NOT IN (SELECT value FROM json_each((SELECT COALESCE(json_extract(params_json, '$.seen'), '[]') FROM changesets WHERE id = ?)))"
         args.append(exclude_changeset)
@@ -73,7 +90,7 @@ class Result:
 
 def run(lib: Library, config, choose: Callable[[str, str, dict[str, str]], dict[str, float]] | None = None, *,
         recheck_ai: bool = False, ids: list[int] | None = None, limit: int | None = None, author: str = "ai",
-        changeset_id: int | None = None, on_progress: Callable[[Result], None] | None = None,
+        changeset_id: int | None = None, new_only: bool = False, on_progress: Callable[[Result], None] | None = None,
         should_stop: Callable[[], bool] | None = None) -> Result:  # fmt: skip
     """Classify into a 'categorize' changeset (a new one, or `changeset_id` to continue a paused run).
 
@@ -83,14 +100,16 @@ def run(lib: Library, config, choose: Callable[[str, str, dict[str, str]], dict[
     cats = lib.categories()
     if not cats:
         raise ValueError("there are no categories yet; propose them first (bmk ai taxonomy) and approve them")
-    rows = candidates(lib, recheck_ai, ids, limit, exclude_changeset=changeset_id)
+    rows = candidates(lib, recheck_ai, ids, limit, exclude_changeset=changeset_id, new_only=new_only)
     if not rows and changeset_id is None:
         return Result(None)
     options = {c["name"]: c["description"] or c["name"] for c in cats}
     options[OTHER] = "None of the categories above fits this page"
     by_name = {c["name"]: c["id"] for c in cats}
+    looked_at = category_key(lib)
     if changeset_id is None:
-        changeset_id = changesets.create(lib, "categorize", author=author, provider="llama.cpp", model=config.decider_file,
+        provider, model = classifier.describe(config)
+        changeset_id = changesets.create(lib, "categorize", author=author, provider=provider, model=model,
                                          prompt_version=PROMPT_VERSION, status="running",
                                          summary=f"Classifying {len(rows)} bookmarks into {len(cats)} categories",
                                          params={"bookmarks": len(rows), "categories": len(cats), "recheck_ai": recheck_ai})  # fmt: skip
@@ -104,14 +123,12 @@ def run(lib: Library, config, choose: Callable[[str, str, dict[str, str]], dict[
                 result.stopped = True
                 break
             if choose is None:
-                from .decider import Decider
-
-                decider = Decider(config).__enter__()
+                decider = classifier.open_classifier(config)
                 choose = decider.choose
             try:
                 probs = choose(state_text(row), INSTRUCTIONS, options)
                 in_a_row = 0
-                owner = getattr(choose, "__self__", None)  # Decider reports what each call cost
+                owner = getattr(choose, "__self__", None)  # the classifier reports what each call cost
                 result.tokens_in += getattr(owner, "last_tokens", 0)
                 result.model_seconds += getattr(owner, "last_seconds", 0.0)
             except Exception as exc:  # noqa: BLE001 - one bookmark's failure shouldn't end the run
@@ -136,6 +153,7 @@ def run(lib: Library, config, choose: Callable[[str, str, dict[str, str]], dict[
                 changesets.add_item(lib, changeset_id, "set_category", bookmark_id=row["id"], old_value=row["category_id"],
                                     new_value=by_name[best], confidence=round(p, 4), rationale=why)  # fmt: skip
                 result.proposed += 1
+            lib.conn.execute("UPDATE bookmarks SET classified_for = ? WHERE id = ?", (looked_at, row["id"]))
             result.processed += 1
             seen.append(row["id"])
             if on_progress:

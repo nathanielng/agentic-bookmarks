@@ -129,6 +129,24 @@ def _auto_process(cfg) -> None:
             lib.close()
 
 
+@app.command("sync")
+def sync_command(
+    scan: Annotated[bool, typer.Option("--scan/--no-scan", help="Scan iCloud Tabs as part of the sync.")] = True,
+) -> None:
+    """Sync with the cloud copy: apply changes made there, scan, fetch, categorise what's new, publish."""
+    from .sync.run import sync
+    from .sync.store import StoreError
+
+    try:
+        report = sync(get_config(), scan=scan, say=lambda m: console.print(f"{now_utc()} {escape(m)}", highlight=False, soft_wrap=True))
+    except StoreError as exc:
+        _fail(str(exc))
+    for message in report.errors:
+        err.print(f"[red]{escape(message)}[/red]", highlight=False)
+    if report.errors:
+        raise typer.Exit(1)
+
+
 def _enrich_after_ingest(cfg) -> None:
     if not cfg.enrich or cfg.process_budget <= 0:
         return
@@ -742,7 +760,7 @@ def ai_categorize(
     limit: Annotated[Optional[int], typer.Option("--limit", "-n")] = None,
     background: Annotated[bool, typer.Option("--background", "-b", help="Run as a detached job; check it with `bmk ai jobs`.")] = False,
 ) -> None:
-    """Classify uncategorised bookmarks with the local decision model into a changeset for review.
+    """Classify uncategorised bookmarks (local decision model, or Bedrock: BMK_CATEGORIZER) into a changeset for review.
     Ctrl-C pauses; `bmk ai resume <job>` continues."""
     _ai_job("categorize", {"recheck_ai": recheck_ai, "ids": bookmark_ids, "limit": limit}, background)
 

@@ -43,16 +43,26 @@ def status(config) -> list[dict[str, Any]]:
             rows.append({"name": name, "id": ident, "ok": True, "detail": f"{size / 1e9:.1f} GB in the Hugging Face cache"})
         except AINotReady as exc:
             rows.append({"name": name, "id": ident, "ok": False, "detail": str(exc)})
+    if config.categorizer == "bedrock":
+        installed = importlib.util.find_spec("anthropic") is not None
+        rows[-1] = {"name": "Classifier (Amazon Bedrock)", "id": config.bedrock_model, "ok": installed,
+                    "detail": f"{config.bedrock_region}; credentials are checked on first use" if installed else 'not installed: uv pip install -e ".[bedrock]"'}  # fmt: skip
+        rows.append(_module_row("mlx-lm", "mlx_lm", 'uv pip install -e ".[ai]"'))
+        return rows
     server = shutil.which(config.llama_server)
     rows.append({"name": "llama-server", "id": config.llama_server, "ok": bool(server or config.decider_url),
                  "detail": server or (config.decider_url and f"using {config.decider_url}") or "not found: brew install llama.cpp"})  # fmt: skip
-    for name, module, hint in (("jevk5 client", "jevk5.gguf", "scripts/install-ai.sh"), ("mlx-lm", "mlx_lm", 'uv pip install -e ".[ai]"')):
-        try:
-            found = importlib.util.find_spec(module) is not None  # without importing: mlx takes seconds to load
-        except ImportError:
-            found = False
-        rows.append({"name": name, "id": module, "ok": found, "detail": "installed" if found else f"not installed: {hint}"})
+    rows.append(_module_row("jevk5 client", "jevk5.gguf", "scripts/install-ai.sh"))
+    rows.append(_module_row("mlx-lm", "mlx_lm", 'uv pip install -e ".[ai]"'))
     return rows
+
+
+def _module_row(name: str, module: str, hint: str) -> dict[str, Any]:
+    try:
+        found = importlib.util.find_spec(module) is not None  # without importing: mlx takes seconds to load
+    except ImportError:
+        found = False
+    return {"name": name, "id": module, "ok": found, "detail": "installed" if found else f"not installed: {hint}"}
 
 
 def download(config, which: str = "all") -> list[str]:

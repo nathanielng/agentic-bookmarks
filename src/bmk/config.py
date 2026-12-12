@@ -65,6 +65,23 @@ class Config:
     # MCP: read and propose tools are always on; single-item writes (add, edit, keep, star, trash) need this.
     mcp_allow_writes: bool = field(default_factory=lambda: _env_bool("BMK_MCP_ALLOW_WRITES", False))
 
+    # Which model categorises: "local" (the decision model on this Mac) or "bedrock" (a model on Amazon
+    # Bedrock; bookmark text leaves the Mac). Bedrock confidence is uncalibrated, so auto-approval starts off.
+    categorizer: str = field(default_factory=lambda: os.getenv("BMK_CATEGORIZER", "local").strip().lower())
+    bedrock_model: str = field(default_factory=lambda: os.getenv("BMK_BEDROCK_MODEL", "qwen.qwen3-32b-v1:0"))
+    bedrock_region: str = field(default_factory=lambda: os.getenv("BMK_BEDROCK_REGION", "us-east-1"))
+    bedrock_profile: str | None = field(default_factory=lambda: os.getenv("BMK_BEDROCK_PROFILE") or None)
+    bedrock_auto_approve_min: float = field(default_factory=lambda: float(os.getenv("BMK_BEDROCK_AUTO_APPROVE_MIN", "0")))
+    # Cloud sync (PLAN06): an S3 bucket (name or s3://bucket/prefix), or file:///folder. Unset = no sync.
+    sync_bucket: str | None = field(default_factory=lambda: os.getenv("BMK_SYNC_BUCKET") or None)
+    sync_profile: str | None = field(default_factory=lambda: os.getenv("BMK_SYNC_PROFILE") or None)
+    sync_region: str | None = field(default_factory=lambda: os.getenv("BMK_SYNC_REGION") or None)
+
+    @property
+    def sync_state_path(self) -> Path:
+        """When the last snapshot was published, next to the database."""
+        return self.db_path.parent / "sync_state.json"
+
     @property
     def token_path(self) -> Path:
         """API write token, kept next to the database (0600)."""
