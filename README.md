@@ -169,8 +169,9 @@ uv pip install -e ".[sync]"
 BMK_SYNC_BUCKET=file:///tmp/bmk-sync bmk sync --no-scan   # a folder, to try it without AWS
 ```
 
-`bmk sync` applies changes made in the cloud, scans iCloud Tabs, fetches pages, categorises bookmarks it
-hasn't looked at yet, and publishes a snapshot if anything changed. With `BMK_SYNC_BUCKET` set when you run
+`bmk sync` applies changes made in the cloud, scans iCloud Tabs, fetches pages and publishes a snapshot if
+anything changed. Existing categories are part of the snapshot; new bookmarks stay uncategorised unless you set
+`BMK_SYNC_CATEGORIZE=true`. With `BMK_SYNC_BUCKET` set when you run
 `bmk launchd install`, the background scan runs it instead of `bmk ingest cloudtabs`.
 
 ## MCP server

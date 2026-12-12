@@ -76,6 +76,8 @@ class Config:
     sync_bucket: str | None = field(default_factory=lambda: os.getenv("BMK_SYNC_BUCKET") or None)
     sync_profile: str | None = field(default_factory=lambda: os.getenv("BMK_SYNC_PROFILE") or None)
     sync_region: str | None = field(default_factory=lambda: os.getenv("BMK_SYNC_REGION") or None)
+    # Let `bmk sync` categorise new bookmarks. Off: existing categories are synced, nothing is classified.
+    sync_categorize: bool = field(default_factory=lambda: _env_bool("BMK_SYNC_CATEGORIZE", False))
 
     @property
     def sync_state_path(self) -> Path:

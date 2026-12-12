@@ -17,7 +17,7 @@ category management from the cloud.
 | Master copy | The Mac's SQLite database | Tab scans, page fetching, CLI and MCP keep working unchanged |
 | Compute | One Lambda (container image, arm64) behind an API Gateway HTTP API | No idle cost; HTTPS address without a domain |
 | Login | Cognito managed login, checked in the app | No ALB |
-| Categories | Qwen3 32B on Bedrock, called from the Mac (`BMK_CATEGORIZER=bedrock`); the local model stays the default | Sold by AWS rather than through Marketplace, so credits should apply. Confidence is uncalibrated, so auto-approve starts off; bookmark text is sent to Bedrock |
+| Categories | Not part of the proof of concept: existing categories are synced and can be changed by hand | Keeps the first version small. `BMK_SYNC_CATEGORIZE=true` turns on categorising in `bmk sync` |
 | Sync | Snapshots go up, operations come down, through S3 | Each S3 prefix has one writer, so no file is ever overwritten by both sides |
 
 Rejected: ALB + EC2 (about US$45–50 a month); copying the database file both ways (the later copy silently
@@ -27,7 +27,7 @@ discards the other side's changes).
 
 ```
 Mac (master)                        S3 (private, versioned)             AWS
-  scan, fetch, dedupe, categorise
+  scan, fetch, dedupe
   publish  ───────────────────────> snapshots/library.db.gz ──────────> Lambda (copy in /tmp) <── API Gateway <── browser
   apply    <─────────────────────── ops/        <────────────────────── Lambda                                (Cognito login)
 
@@ -43,7 +43,7 @@ Replaces `bmk ingest cloudtabs` in the launchd agent. In this order:
 1. Download operations not yet applied, and apply them through `Library`, oldest first.
 2. Scan iCloud Tabs, fetch pages, look for duplicates (as now). Operations go first so that a Keep or Star made in
    the cloud protects a bookmark from closed-tab auto-trash.
-3. Categorise new bookmarks, only if there are any, so the model is not loaded for nothing.
+3. Categorise new bookmarks only if `BMK_SYNC_CATEGORIZE=true` (off for the proof of concept).
 4. Publish a snapshot if anything changed, or a day has passed: take a consistent copy with SQLite's backup API,
    strip the copy (§4.3), compress, and upload it as `snapshots/library.db.gz`. Bucket versioning keeps earlier ones.
 
@@ -124,7 +124,7 @@ Effort is a rough estimate for agent-assisted work.
   adding tests, an image build and ECR. Anyone who can push to `main` can then read the library: keep two-factor
   authentication on the GitHub account.
 - Lambda role: read `snapshots/`; read and write `ops/`.
-- Mac credentials: an IAM user limited to write `snapshots/` and read `ops/`, and to call the one Bedrock model. An unattended job
+- Mac credentials: an IAM user limited to write `snapshots/` and read `ops/`. An unattended job
   needs a long-lived key; IAM Roles Anywhere avoids that at the cost of more setup.
 
 ### Phase 5 — check (about 0.5 day)
@@ -138,7 +138,6 @@ Effort is a rough estimate for agent-assisted work.
 | Item | US$ per month |
 |---|---|
 | Cognito, Lambda | 0 (free tiers) |
-| Bedrock (categories) | under 0.10 |
 | S3 | 0.05–0.30 |
 | API Gateway | under 0.05 |
 | Pipeline, build, image storage, logs | under 0.50 |
@@ -148,8 +147,8 @@ Prices were not checked against the AWS price list for a Region; confirm with th
 
 ## 7. Limits to accept
 
-- New tabs, page previews and categories appear only after the Mac has synced (every 30 minutes when awake).
-- A URL added in the cloud has no preview or category until then.
+- New tabs and page previews appear only after the Mac has synced (every 30 minutes when awake).
+- A URL added in the cloud has no preview until then. New bookmarks have no category.
 - The first request after a quiet period is slower while the Lambda downloads the snapshot.
 
 ## 8. Later

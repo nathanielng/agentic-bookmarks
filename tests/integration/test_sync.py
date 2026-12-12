@@ -172,7 +172,7 @@ def test_sync_carries_on_when_the_store_is_unreachable(config, lib):
 
 
 def test_sync_classifies_each_bookmark_once_until_the_categories_change(config, lib, store):
-    config.sync_bucket, config.enrich = "b", False
+    config.sync_bucket, config.enrich, config.sync_categorize = "b", False, True
     lib.add_category("Code", "Programming")
     add(lib)
     asked = []
@@ -189,6 +189,14 @@ def test_sync_classifies_each_bookmark_once_until_the_categories_change(config, 
     run.sync(config, store=store, scan=False, classify=nothing_fits)
     assert len(asked) == 2
     assert [j["state"] for j in jobs.list_(lib)] == ["succeeded", "succeeded"]
+
+
+def test_sync_does_not_categorise_by_default(config, lib, store):
+    config.sync_bucket, config.enrich = "b", False
+    lib.add_category("Code")
+    add(lib)
+    run.sync(config, store=store, scan=False, classify=lambda *a: pytest.fail("asked the model"))
+    assert jobs.list_(lib) == []
 
 
 def test_new_only_waits_for_the_first_fetch(config, lib):

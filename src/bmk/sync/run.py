@@ -1,4 +1,4 @@
-"""`bmk sync`: apply cloud operations, scan, fetch, categorise what's new, publish (PLAN06 §4.1).
+"""`bmk sync`: apply cloud operations, scan, fetch, publish (PLAN06 §4.1); categorising is opt-in.
 
 A step that fails is reported and the others still run: offline, the tabs are still scanned.
 """
@@ -114,7 +114,8 @@ def sync(config: Config, *, store=None, scan: bool = True, say: Callable[[str], 
         finally:
             lib.close()
     _enrich_and_dedupe(config, say)
-    _categorise_new(config, say, report, classify)
+    if config.sync_categorize:
+        _categorise_new(config, say, report, classify)
 
     lib = Library(dbmod.connect(config.db_path), config)
     try:

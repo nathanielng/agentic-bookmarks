@@ -133,7 +133,7 @@ def _auto_process(cfg) -> None:
 def sync_command(
     scan: Annotated[bool, typer.Option("--scan/--no-scan", help="Scan iCloud Tabs as part of the sync.")] = True,
 ) -> None:
-    """Sync with the cloud copy: apply changes made there, scan, fetch, categorise what's new, publish."""
+    """Sync with the cloud copy: apply changes made there, scan, fetch, publish."""
     from .sync.run import sync
     from .sync.store import StoreError
 
