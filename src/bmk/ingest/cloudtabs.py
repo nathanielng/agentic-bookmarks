@@ -190,7 +190,10 @@ def run_import(lib, config, path: Path | None = None, devices: list[str] | None 
     except CloudTabsError as exc:
         lib.record_failed_run(ingester.source_type, str(exc), params)
         raise
-    return lib.ingest(ingester.source_type, items, params)
+    summary = lib.ingest(ingester.source_type, items, params)
+    if items:  # an empty list is more likely a sync gap than every tab closed
+        summary.closed = lib.close_missing_tabs(summary.run_id, {i.source_ref for i in items}, config.cloudtabs_auto_trash)
+    return summary
 
 
 @dataclass

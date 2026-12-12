@@ -108,7 +108,15 @@ def create_app(config: Config | None = None, background: bool = False) -> FastAP
         html = (web_dir / "index.html").read_text(encoding="utf-8")
         return html.replace("{{BMK_TOKEN}}", token).replace("{{BMK_VERSION}}", __version__)
 
-    app.mount("/static", StaticFiles(directory=str(web_dir)), name="static")
+    class _Fresh(StaticFiles):
+        """Make the browser re-check the UI files each time (cheap: they are local), so an update shows at once."""
+
+        async def get_response(self, path, scope):
+            response = await super().get_response(path, scope)
+            response.headers["Cache-Control"] = "no-cache"
+            return response
+
+    app.mount("/static", _Fresh(directory=str(web_dir)), name="static")
 
     # ------------------------------------------------------------------ read
 
@@ -148,9 +156,12 @@ def create_app(config: Config | None = None, background: bool = False) -> FastAP
         desc: bool = True,
         limit: int = 100,
         offset: int = 0,
+        trashed_days: int | None = None,
+        trash_reason: str | None = None,
     ) -> dict[str, Any]:
         with library() as lib:
             return lib.browse(
+                trashed_days=trashed_days, trash_reason=trash_reason,
                 view=view, q=q, status=status, source_type=source_type, source_ref=source_ref,
                 category=category if category in (None, "none") else int(category), sort=sort, desc=desc, limit=min(max(limit, 1), 500), offset=max(offset, 0),
             )
@@ -268,7 +279,7 @@ def create_app(config: Config | None = None, background: bool = False) -> FastAP
                 kind = "permission" if isinstance(exc, CloudTabsPermissionDenied) else "source"
                 return JSONResponse({"detail": str(exc), "kind": kind}, status_code=503)
         after_ingest()
-        return JSONResponse({"run_id": summary.run_id, "counts": summary.counts, "line": summary.line()})
+        return JSONResponse({"run_id": summary.run_id, "counts": summary.counts, "closed": summary.closed, "line": summary.line()})
 
     # ------------------------------------------------------------------ duplicates
 

@@ -10,7 +10,8 @@ review, local-AI categories and an MCP server — see [planning/PLAN05.md](plann
 
 Code-generation phase **CG6** (AI categories, MCP server) is done. Earlier: CG1 (core, CloudTabs, CLI),
 CG2 (web UI, background scan, `bmk doctor`), CG3 (page fetching), CG4 (file importers, exports),
-CG5 (duplicate review).
+CG5 (duplicate review). Since CG6: Inbox triage, Star, auto-approve of confident AI categories,
+auto-trash of closed tabs, and web UI polish (Add URL dialog, calmer search).
 See PLAN05 §16–17.
 
 ## Install
@@ -33,6 +34,9 @@ bmk serve --open                # http://127.0.0.1:8765/ (BMK_PORT to change)
 to **Starred**, a short list of the most interesting ones. Keys: ↓ ↑ move, S star, K keep, D trash,
 O open, Enter details. A bookmark is stored in the local library as soon as it is scanned, so closing
 the tab on your phone never loses it.
+
+Press **Add URL** to save one link by hand (the clipboard is prefilled). Search waits for 2+ characters and a
+400 ms pause; Enter searches at once. A search with few hits also lists matches in Trash.
 
 Also: lists (Inbox, Kept, All, Date unknown, Deleted but saved again, Trash), per-device filters, search,
 sorting, inline edit (double-click a title or remark; edits are locked 🔒), bulk actions,
@@ -81,6 +85,7 @@ the best date. **Not duplicates** is remembered. A merge can be undone from the 
 bookmark's details (**Merges → Undo merge**); undoing from the details also remembers the pair as different.
 
 ```bash
+bmk dedupe scan                           # look for new groups (also runs after a scan)
 bmk dedupe show                           # groups to review (★ = suggested one to keep)
 bmk dedupe merge 12 40                    # keep 12, merge 40 into it
 bmk dedupe dismiss 12 40                  # different pages; never proposed again
@@ -237,8 +242,32 @@ BMK_DB_PATH=/tmp/fresh.db bmk import-backup backup.json
 - **Dedupe (tier 1):** URLs are canonicalised conservatively (tracking params stripped, host aliases
   like twitter.com → x.com, unknown params kept). The same page from several sources becomes one
   bookmark with several `sources` rows. Rules: `src/bmk/rules/canonicalize.yaml`.
-- **CloudTabs is a live snapshot:** tabs that are later closed stay in the library. The first poll of a
+- **Closed tabs:** a tab missing from its device's latest scan is marked closed ("Closed on <device>").
+  If it was open at the previous scan and every source of the bookmark is now closed, the bookmark moves
+  to Trash (reversible; the Trash view filters by when and by whom). Starred, kept, remarked, user-categorised
+  bookmarks and ones with another source stay. If 10+ tabs vanish from one device at once (most of them), they
+  are only marked. `BMK_CLOUDTABS_AUTO_TRASH=false` turns the trashing off. The first poll of a
   device marks its tabs `~` (already open for an unknown time); tabs seen later get their first-seen time.
 - **Deleted stays deleted:** re-seeing a deleted URL records `suppressed_deleted` instead of bringing it back.
+  A URL saved again after you deleted it is recorded as `suppressed_resaved` and listed under **Deleted but
+  saved again**; `BMK_RESURRECT_ON_NEW_SAVE=true` restores it automatically instead.
 - **Your edits win:** editing a field locks it against later automatic updates.
 - **Timestamps are never invented:** unknown save times stay unknown (`—`), separate from `imported_at`.
+
+## Settings
+
+Environment variables (see `.env.example` for the full list; all optional):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BMK_DB_PATH` | `~/Library/Application Support/bmk/bookmarks.db` | Library file |
+| `BMK_PORT` | `8765` | Web UI port |
+| `BMK_POLL_INTERVAL` | `1800` | Seconds between background scans |
+| `BMK_CLOUDTABS_DEVICES` / `_EXCLUDE_DEVICES` | all | Only / never scan these devices |
+| `BMK_CLOUDTABS_AUTO_TRASH` | `true` | Trash bookmarks whose tabs all closed |
+| `BMK_RESURRECT_ON_NEW_SAVE` | `false` | Restore a deleted bookmark when saved again |
+| `BMK_DISPLAY_TZ` | `Asia/Singapore` | Time zone shown in the UI |
+| `BMK_ENRICH` | `true` | Fetch pages after a scan |
+| `BMK_FETCH_CONCURRENCY` / `BMK_PROCESS_BUDGET` | `8` / `300` | Parallel fetches / seconds per scan |
+| `BMK_AUTO_APPROVE_MIN` | `0.9` | Auto-apply AI categories at or above this confidence; `0` = review all |
+| `BMK_MCP_ALLOW_WRITES` | `false` | Let MCP clients add, edit, keep, star, trash |

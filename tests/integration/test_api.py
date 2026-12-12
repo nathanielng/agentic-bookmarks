@@ -191,3 +191,41 @@ def test_manual_add_uses_given_time_and_keeps_existing_remarks(client):
     assert client.get(f"/api/bookmarks/{r.json()['id']}").json()["remarks"] == "first"
     bad = client.post("/api/bookmarks", json={"url": "not a url"}, headers=client.headers_w)
     assert bad.status_code == 400
+
+
+def _ids(client, view="active", **params):
+    return {i["url"]: i for i in client.get("/api/bookmarks", params={"view": view, **params}).json()["items"]}
+
+
+def test_closed_tabs_are_trashed_with_safeguards(client, cloudtabs):
+    for n in range(5):
+        cloudtabs.open_tab(f"T{n}", f"https://example.com/{n}", f"Page {n}")
+    scan(client)
+    first = _ids(client)
+    client.patch(f"/api/bookmarks/{first['https://example.com/1']['id']}", json={"starred": True}, headers=client.headers_w)
+    client.patch(f"/api/bookmarks/{first['https://example.com/2']['id']}", json={"remarks": "mine"}, headers=client.headers_w)
+    for n in (0, 1, 2):
+        cloudtabs.close_tab(f"T{n}")
+    result = scan(client)
+    assert result["closed"]["marked"] == 3 and result["closed"]["trashed"] == 1
+    trash = _ids(client, "trash")
+    assert list(trash) == ["https://example.com/0"] and trash["https://example.com/0"]["trashed_as_closed_tab"]
+    active = _ids(client)
+    assert active["https://example.com/1"]["closed_on"] and not active["https://example.com/3"]["closed_on"]
+    assert _ids(client, "trash", trash_reason="closed_tab") and not _ids(client, "trash", trash_reason="manual")
+    assert _ids(client, "trash", trashed_days=1) and client.get("/api/bookmarks", params={"view": "trash", "sort": "deleted_at"}).status_code == 200
+    # opening it again clears the marker
+    cloudtabs.open_tab("T1b", "https://example.com/1", "Page 1")
+    scan(client)
+    assert not _ids(client)["https://example.com/1"]["closed_on"]
+
+
+def test_mass_disappearance_only_marks(client, cloudtabs):
+    for n in range(12):
+        cloudtabs.open_tab(f"T{n}", f"https://example.com/m{n}", f"Page {n}")
+    scan(client)
+    for n in range(11):
+        cloudtabs.close_tab(f"T{n}")
+    result = scan(client)
+    assert result["closed"]["marked"] == 11 and result["closed"]["trashed"] == 0 and result["closed"]["notes"]
+    assert not _ids(client, "trash")

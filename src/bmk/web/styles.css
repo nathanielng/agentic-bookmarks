@@ -97,22 +97,24 @@ main h2 { font-size: 14px; }
 .grid { width: 100%; border-collapse: collapse; margin-top: 10px; table-layout: auto; }
 .grid th, .grid td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .grid th { font-size: 12px; color: var(--muted); font-weight: 600; position: sticky; top: var(--topbar-h); background: var(--bg); }
-.grid th[data-sort] { cursor: pointer; user-select: none; }
-.grid th.sorted { color: var(--fg); }
-.grid th[data-dir="desc"]::after { content: " ↓"; }
-.grid th[data-dir="asc"]::after { content: " ↑"; }
+.grid [data-sort] { cursor: pointer; user-select: none; }
+.grid [data-sort].sorted { color: var(--fg); }
+.grid [data-dir="desc"]::after { content: " ↓"; }
+.grid [data-dir="asc"]::after { content: " ↑"; }
 .grid tbody tr { cursor: pointer; }
 .grid tbody tr:hover { background: var(--bg-alt); }
 .grid tbody tr.selected { background: var(--accent-bg); }
 .grid tr.failed td { color: var(--danger); }
 .grid td.check, .grid th.check { width: 28px; }
+.grid td.date .src { white-space: normal; margin-top: 3px; }
 .grid td.date { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
 .grid td.title { min-width: 280px; }
 .grid td.title .open { margin-left: 6px; opacity: 0.6; }
 .grid td.title .desc { color: var(--muted); font-size: 12px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis;
   display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
 .fetch-mark { color: var(--warn-fg); cursor: help; }
-.grid td.domain { white-space: nowrap; color: var(--muted); }
+.grid td.title .url-line { color: var(--accent); font-size: 12px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sort-sep { opacity: 0.5; }
 .grid td.url-cell { font-size: 11px; max-width: 250px; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .grid td.remarks { color: var(--muted); max-width: 220px; }
 .grid td.editable input { width: 100%; }
@@ -171,7 +173,7 @@ pre.log { max-height: 420px; overflow: auto; }
 .toast button.link { color: var(--accent-bg); font-weight: 600; }
 
 /* With the detail pane open, drop Domain, Sources and Remarks (all shown in the pane) so the table fits beside it. */
-.layout:has(.detail:not([hidden])) #panel-bookmarks .grid :is(th, td):is(.domain, .sources, .remarks) { display: none; }
+.layout:has(.detail:not([hidden])) #panel-bookmarks .grid :is(th, td):is(.remarks) { display: none; }
 .layout:has(.detail:not([hidden])) .grid td.title { min-width: 200px; }
 
 @media (max-width: 1100px) {
@@ -266,6 +268,32 @@ input.narrow { width: 64px; }
 .cs-status.succeeded_with_errors { color: var(--warn-fg); }
 .cs-status.cancelled { color: var(--muted); }
 #adder { width: min(520px, 94vw); }
+
+/* Collapsible sidebar */
+.sidebar-toggle { padding: 2px 8px; margin-right: -4px; }
+.layout.sidebar-hidden .sidebar { display: none; }
+
+/* Resizable columns of the bookmark list (Title takes the remaining width) */
+#panel-bookmarks .grid { table-layout: fixed; }
+#panel-bookmarks .grid th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#panel-bookmarks .grid td { overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; }
+#panel-bookmarks .grid th.check { width: 28px; }
+/* Visible column edges and grips, so the resize handles can be seen and found */
+#panel-bookmarks .grid :is(th, td):not(.check):not(:last-child) { border-right: 1px solid var(--border); }
+.resizer { position: absolute; top: 0; right: 0; bottom: 0; width: 10px; cursor: col-resize; touch-action: none; }
+.resizer::after { content: ""; position: absolute; right: 3px; top: 22%; bottom: 22%; width: 3px; border-radius: 2px; background: var(--muted); opacity: 0.5; }
+.resizer:hover, .resizer.active { background: var(--accent-bg); }
+.resizer:hover::after, .resizer.active::after { background: var(--accent); opacity: 1; }
+
+/* Help dialog */
+.help-btn { border-radius: 50%; width: 28px; height: 28px; padding: 0; font-weight: 600; }
+.help { max-width: min(640px, 94vw); max-height: 85vh; overflow: auto; font-size: 13px; }
+.help h4 { margin: 14px 0 4px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.help ol, .help ul { margin: 0; padding-left: 20px; }
+.help li { margin: 4px 0; }
+.help table { border-collapse: collapse; }
+.help td { border: 0; padding: 2px 14px 2px 0; max-width: none; white-space: normal; }
+.help kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; background: var(--bg-alt); font-size: 12px; }
 #adder .cols { flex-direction: column; }
 #adder input, #adder textarea { width: 100%; box-sizing: border-box; font: inherit; }
 #adder .error { color: var(--danger, #c0392b); margin: 4px 0; min-height: 1em; }
@@ -273,3 +301,6 @@ input.narrow { width: 64px; }
 #trash-hits:not(:empty) { margin: 14px 0 6px; opacity: 0.85; }
 #trash-hits h4 { margin: 0 0 4px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 #trash-hits .trash-grid td { cursor: pointer; }
+.trash-bar { display: flex; gap: 14px; margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.trash-bar label { display: flex; align-items: center; gap: 6px; }
+.badge.closed { opacity: 0.75; font-style: italic; }

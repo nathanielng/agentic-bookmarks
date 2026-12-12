@@ -24,6 +24,8 @@ const state = {
   categories: [],
   sort: "saved_at",
   desc: true,
+  trashDays: 0, // Trash view: only those trashed in the last N days (0 = any time)
+  trashReason: "", // Trash view: "closed_tab" | "manual" | "" (all)
   offset: 0,
   limit: 100,
   items: [],
@@ -240,6 +242,10 @@ async function loadBookmarks(seq = refreshSeq) {
     view: state.view, sort: state.sort, desc: state.desc, limit: state.limit, offset: state.offset,
   });
   if (state.q) params.set("q", state.q);
+  if (state.view === "trash") {
+    if (state.trashDays) params.set("trashed_days", state.trashDays);
+    if (state.trashReason) params.set("trash_reason", state.trashReason);
+  }
   if (state.category !== null) params.set("category", state.category);
   if (state.source) {
     params.set("source_type", state.source.source_type);
@@ -386,7 +392,30 @@ function actionButtons(item) {
   ];
 }
 
+function renderTrashBar() {
+  const bar = $("#trash-bar");
+  bar.hidden = state.view !== "trash";
+  if (bar.hidden) return;
+  bar.replaceChildren();
+  const pick = (label, key, options) => {
+    const select = el("select", { "aria-label": label }, ...options.map(([v, text]) => el("option", { value: v }, text)));
+    select.value = String(state[key]);
+    select.addEventListener("change", () => {
+      state[key] = key === "trashDays" ? Number(select.value) : select.value;
+      state.offset = 0;
+      if (state.sort === "saved_at") Object.assign(state, { sort: "deleted_at", desc: true });
+      refresh();
+    });
+    return el("label", {}, label, select);
+  };
+  bar.append(
+    pick("Trashed", "trashDays", [[0, "any time"], [1, "last 24 hours"], [7, "last 7 days"], [30, "last 30 days"], [90, "last 90 days"]]),
+    pick("By", "trashReason", [["", "anyone"], ["closed_tab", "closed tab (automatic)"], ["manual", "you"]]),
+  );
+}
+
 function renderRows() {
+  renderTrashBar();
   const tbody = $("#rows");
   if (!state.items.length) {
     const elsewhere = state.q
@@ -396,7 +425,7 @@ function renderRows() {
       ? [`No matches in ${VIEW_LABELS[state.view] || state.view}.`, elsewhere.length ? " Found in: " : "",
         ...elsewhere.flatMap(([view, n], i) => [i ? ", " : "", el("a", { href: "#", onclick: (e) => { e.preventDefault(); selectView(view); } }, `${VIEW_LABELS[view]} (${n})`)])]
       : state.view === "inbox" ? "Inbox is empty. Everything has been kept or trashed." : "Nothing here yet.";
-    tbody.replaceChildren(el("tr", {}, el("td", { colspan: 8, class: "empty" }, empty)));
+    tbody.replaceChildren(el("tr", {}, el("td", { colspan: 6, class: "empty" }, empty)));
   } else {
     tbody.replaceChildren(...state.items.map((item) => {
       const href = safeHref(item.url);
@@ -417,17 +446,23 @@ function renderRows() {
       return el("tr", {
         "data-id": item.id,
         class: item.id === state.detailId ? "selected" : "",
+        // Any mouse press on a row (its buttons too) makes it the keyboard row, so K / S / D carry on from there.
+        onmousedown: () => { state.cursor = state.items.indexOf(item); markCursor(); },
         onclick: () => { state.cursor = state.items.indexOf(item); markCursor(); openDetail(item.id); },
       },
         el("td", { class: "check" }, check),
-        el("td", { class: "date", title: item.saved_at_source }, fmtDate(item.saved_at, item.saved_at_source), lockMark(item, "saved_at")),
+        el("td", { class: "date", title: item.saved_at_source }, fmtDate(item.saved_at, item.saved_at_source), lockMark(item, "saved_at"),
+          el("div", { class: "src" },
+            ...item.source_labels.map((s) => el("span", { class: "badge", title: s }, sourceLabel(s))),
+            ...(item.closed_on || []).map((d) => el("span", { class: "badge closed", title: `Every tab for this link has been closed on ${d}` }, `Closed on ${sourceLabel(d)}`))),
+          item.deleted_at ? el("div", { class: "desc", title: "When it was moved to Trash" },
+            `Trashed ${fmtDate(item.deleted_at, "exact")}${item.trashed_as_closed_tab ? " · tab closed" : ""}`) : null),
         editableCell(item, "title", title, open, fetchMark(item),
+          el("div", { class: "url-line", title: item.url }, shortUrl(item.url, 90)),
           item.description ? el("div", { class: "desc", title: item.description }, item.description) : null),
-        el("td", { class: "domain url-cell", title: item.url }, shortUrl(item.url, 38)),
-        el("td", { class: "category" }, categoryBadge(item)),
-        el("td", { class: "sources" }, ...item.source_labels.map((s) => el("span", { class: "badge", title: s }, sourceLabel(s)))),
-        editableCell(item, "remarks", item.remarks || ""),
         el("td", { class: "actions" }, ...actionButtons(item)),
+        el("td", { class: "category" }, categoryBadge(item)),
+        editableCell(item, "remarks", item.remarks || ""),
       );
     }));
   }
@@ -435,7 +470,7 @@ function renderRows() {
   $("#pageinfo").textContent = state.total ? `${state.offset + 1}–${end} of ${state.total}` : "0";
   $("#prev").disabled = state.offset === 0;
   $("#next").disabled = end >= state.total;
-  for (const th of document.querySelectorAll("th[data-sort]")) {
+  for (const th of document.querySelectorAll("#panel-bookmarks [data-sort]")) {
     th.classList.toggle("sorted", th.dataset.sort === state.sort);
     th.dataset.dir = th.dataset.sort === state.sort ? (state.desc ? "desc" : "asc") : "";
   }
@@ -445,10 +480,19 @@ function renderRows() {
   renderBulkbar();
 }
 
-function markCursor() {
+// Mark the keyboard row. Only an arrow key may scroll to it: redrawing the list must never move the page.
+function markCursor(scroll = false) {
   const rows = document.querySelectorAll("#rows tr[data-id]");
   rows.forEach((tr, i) => tr.classList.toggle("cursor", i === state.cursor));
-  rows[state.cursor]?.scrollIntoView({ block: "nearest" });
+  if (scroll) rows[state.cursor]?.scrollIntoView({ block: "nearest" });
+}
+
+// With no row marked yet, the arrow keys start at the first row you can see, not at the top of the list.
+function firstVisibleRow() {
+  const below = document.querySelector("#panel-bookmarks thead th").getBoundingClientRect().bottom; // the header sticks to the top
+  const rows = [...document.querySelectorAll("#rows tr[data-id]")];
+  const at = rows.findIndex((tr) => tr.getBoundingClientRect().bottom > below);
+  return at === -1 ? 0 : at;
 }
 
 // Keyboard triage: ↓/↑ move, K keeps, D trashes, O opens the page, Enter shows details.
@@ -458,8 +502,10 @@ function triageKey(e) {
   switch (e.key) {
     case "ArrowDown":
     case "ArrowUp":
-      state.cursor = Math.max(0, Math.min(state.items.length - 1, state.cursor + (e.key === "ArrowDown" ? 1 : -1)));
-      markCursor();
+      state.cursor = state.cursor < 0
+        ? firstVisibleRow()
+        : Math.max(0, Math.min(state.items.length - 1, state.cursor + (e.key === "ArrowDown" ? 1 : -1)));
+      markCursor(true);
       if (!$("#detail").hidden && state.items[state.cursor]) openDetail(state.items[state.cursor].id);
       return true;
     case "k":
@@ -694,10 +740,10 @@ async function openDetail(id) {
     row("Remarks", remarks, el("button", { onclick: () => save({ remarks: remarks.value }) }, "Save remarks")),
     el("h3", {}, `Sources (${b.sources.length})`),
     el("table", { class: "mini" },
-      el("thead", {}, el("tr", {}, el("th", {}, "Source"), el("th", {}, "Device / file"), el("th", {}, "First seen"), el("th", {}, "Last seen"))),
+      el("thead", {}, el("tr", {}, el("th", {}, "Source"), el("th", {}, "Device / file"), el("th", {}, "First seen"), el("th", {}, "Last seen"), el("th", {}, "Closed"))),
       el("tbody", {}, ...b.sources.map((s) => el("tr", {},
         el("td", {}, s.source_type), el("td", { title: s.source_ref }, sourceLabel(s.source_ref) || "—"),
-        el("td", {}, fmtDate(s.first_seen_at)), el("td", {}, fmtDate(s.last_seen_at)),
+        el("td", {}, fmtDate(s.first_seen_at)), el("td", {}, fmtDate(s.last_seen_at)), el("td", {}, s.closed_at ? fmtDate(s.closed_at) : ""),
       ))),
     ),
     b.merges.length ? el("h3", {}, "Merges") : null,
@@ -908,7 +954,10 @@ async function scan() {
   try {
     const result = await api("POST", "/api/ingest/cloudtabs");
     const c = result.counts;
-    toast(`Scan done: ${c.new} new, ${c.matched_exact + c.matched_alias} matched, ${c.unchanged} unchanged`);
+    const x = result.closed || {};
+    const closedNote = x.marked ? `, ${x.marked} tabs closed (${x.trashed} moved to Trash)` : "";
+    toast(`Scan done: ${c.new} new, ${c.matched_exact + c.matched_alias} matched, ${c.unchanged} unchanged${closedNote}${(x.notes || []).map((n) => `. ${n}`).join("")}`,
+      x.trashed ? { label: "Show", run: () => { Object.assign(state, { trashDays: 1, trashReason: "closed_tab", sort: "deleted_at", desc: true }); selectView("trash"); } } : undefined);
   } catch (err) {
     showError(err);
   } finally {
@@ -1480,6 +1529,20 @@ async function addUrl() {
 }
 $("#add-url").addEventListener("click", addUrl);
 
+// Sidebar: hide it for more room; the choice is kept in this browser.
+const SIDEBAR_KEY = "bmk.sidebarHidden";
+function setSidebarHidden(hidden, save = true) {
+  document.querySelector(".layout").classList.toggle("sidebar-hidden", hidden);
+  $("#sidebar-toggle").setAttribute("aria-expanded", String(!hidden));
+  if (save) { try { localStorage.setItem(SIDEBAR_KEY, hidden ? "1" : "0"); } catch { /* storage blocked */ } }
+}
+const toggleSidebar = () => setSidebarHidden(!document.querySelector(".layout").classList.contains("sidebar-hidden"));
+$("#sidebar-toggle").addEventListener("click", toggleSidebar);
+try { setSidebarHidden(localStorage.getItem(SIDEBAR_KEY) === "1", false); } catch { /* storage blocked */ }
+
+function openHelp() { const d = $("#help"); if (!d.open) d.showModal(); }
+$("#help-btn").addEventListener("click", openHelp);
+
 // Search runs 400 ms after the last keystroke, only for 2+ characters (or when cleared); Enter runs it at once.
 const SEARCH_DELAY_MS = 400;
 const SEARCH_MIN_CHARS = 2;
@@ -1499,6 +1562,16 @@ $("#search").addEventListener("input", () => {
 });
 $("#search").addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
 document.addEventListener("keydown", (e) => {
+  if (e.key === "?" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !document.querySelector("dialog[open]")) {
+    e.preventDefault();
+    openHelp();
+    return;
+  }
+  if (e.key === "[" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !document.querySelector("dialog[open]")) {
+    e.preventDefault();
+    toggleSidebar();
+    return;
+  }
   if (e.key === "/" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {
     e.preventDefault();
     $("#search").focus();
@@ -1523,13 +1596,57 @@ $("#select-all").addEventListener("change", (e) => {
   for (const i of state.items) e.target.checked ? state.selected.add(i.id) : state.selected.delete(i.id);
   renderRows();
 });
-for (const th of document.querySelectorAll("th[data-sort]")) {
+for (const th of document.querySelectorAll("#panel-bookmarks [data-sort]")) {
   th.addEventListener("click", () => {
     if (state.sort === th.dataset.sort) state.desc = !state.desc;
     else Object.assign(state, { sort: th.dataset.sort, desc: th.dataset.sort === "saved_at" });
     state.offset = 0;
     refresh();
   });
+}
+// Resizable columns: drag the edge of a header; double-click the edge to reset it. Widths are kept in this
+// browser (localStorage). Title takes whatever width the others leave, so the edge after Title resizes Actions
+// (dragging it right makes Actions narrower).
+const COL_STORE = "bmk.columnWidths";
+const COL_DEFAULTS = { saved_at: 165, actions: 110, category: 120, remarks: 200 };
+const COL_MIN = 50, COL_MAX = 800;
+function loadColWidths() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COL_STORE) || "{}");
+    return Object.fromEntries(Object.entries(saved).filter(([k, v]) => k in COL_DEFAULTS && Number.isFinite(v)));
+  } catch { return {}; }
+}
+const colWidths = loadColWidths();
+const saveColWidths = () => { try { localStorage.setItem(COL_STORE, JSON.stringify(colWidths)); } catch { /* storage full or blocked */ } };
+const actionsTh = document.querySelector('#panel-bookmarks th[data-col="actions"]');
+for (const edge of document.querySelectorAll("#panel-bookmarks th[data-col], #panel-bookmarks th.title")) {
+  const th = edge.dataset.col ? edge : actionsTh;   // the column this edge resizes
+  const sign = edge.dataset.col ? 1 : -1;
+  const col = th.dataset.col;
+  const apply = () => { th.style.width = `${Math.min(COL_MAX, Math.max(COL_MIN, colWidths[col] ?? COL_DEFAULTS[col]))}px`; };
+  apply();
+  const handle = el("span", { class: "resizer", title: "Drag to resize; double-click to reset" });
+  handle.addEventListener("click", (e) => e.stopPropagation());
+  handle.addEventListener("dblclick", (e) => { e.stopPropagation(); delete colWidths[col]; apply(); saveColWidths(); });
+  handle.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX, startW = th.getBoundingClientRect().width;
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add("active");
+    const move = (ev) => { colWidths[col] = Math.round(startW + sign * (ev.clientX - startX)); apply(); };
+    const stop = () => {
+      handle.classList.remove("active");
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", stop);
+      handle.removeEventListener("pointercancel", stop);
+      saveColWidths();
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+  });
+  edge.append(handle);
 }
 for (const b of document.querySelectorAll("[data-bulk]")) b.addEventListener("click", () => bulk(b.dataset.bulk));
 $("#bulk-category").addEventListener("change", async (e) => {

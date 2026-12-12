@@ -9,6 +9,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import db as dbmod
@@ -46,7 +47,7 @@ VIEWS = ("inbox", "kept", "starred", "active", "unprocessed", "failed", "date_un
 FETCH_FAILED = ("failed", "needs_browser")
 # Merge survivor: the more advanced triage status wins.
 _STATUS_RANK = {"inbox": 0, "kept": 1}
-SORTS = {"category": "(SELECT lower(name) FROM categories c WHERE c.id = b.category_id)", "starred": "b.starred", "saved_at": "b.saved_at", "title": "lower(b.title)", "domain": "b.domain", "status": "b.status", "id": "b.id"}
+SORTS = {"category": "(SELECT lower(name) FROM categories c WHERE c.id = b.category_id)", "starred": "b.starred", "saved_at": "b.saved_at", "deleted_at": "b.deleted_at", "title": "lower(b.title)", "domain": "b.domain", "status": "b.status", "id": "b.id"}
 
 
 class NotFound(LookupError):
@@ -148,6 +149,48 @@ class Library:
         if summary.error:
             raise RuntimeError(f"import run {summary.run_id} failed: {summary.error}")
         return summary
+
+    def close_missing_tabs(self, run_id: int, devices: set[str], auto_trash: bool = True) -> dict:
+        """After a CloudTabs scan: mark tabs that are gone from a device (one that appeared in this scan) as closed.
+        Bookmarks whose tabs were open at the previous scan and are now all closed move to Trash, unless they
+        matter: starred, kept, with remarks, a category you chose, or another source (a file, an open tab elsewhere).
+        If most of a device's tabs vanish at once (10+), they are only marked: that looks like a sync glitch."""
+        started = self.conn.execute("SELECT started_at FROM import_runs WHERE id=?", (run_id,)).fetchone()[0]
+        prev = self.conn.execute(
+            "SELECT started_at FROM import_runs WHERE source_type='cloudtabs' AND id<? AND error IS NULL AND finished_at IS NOT NULL"
+            " ORDER BY id DESC LIMIT 1", (run_id,)).fetchone()
+        result: dict = {"marked": 0, "trashed": 0, "notes": []}
+        with dbmod.transaction(self.conn):
+            for device in sorted(devices):
+                # seconds-resolution timestamps can tie between scans, so "seen in this run" comes from import_items
+                in_run = ("EXISTS (SELECT 1 FROM import_items i WHERE i.import_run_id=? AND i.locator=sources.locator"
+                          " AND i.raw_url=sources.raw_url)")
+                missing = self.conn.execute(
+                    "SELECT id, bookmark_id, last_seen_at FROM sources WHERE source_type='cloudtabs' AND source_ref=?"
+                    f" AND closed_at IS NULL AND NOT {in_run}", (device, run_id)).fetchall()
+                if not missing:
+                    continue
+                open_now = self.conn.execute(
+                    "SELECT COUNT(*) FROM sources WHERE source_type='cloudtabs' AND source_ref=? AND closed_at IS NULL"
+                    f" AND {in_run}", (device, run_id)).fetchone()[0]
+                fresh = [m for m in missing if prev and m["last_seen_at"] >= prev[0]]  # open at the previous scan
+                self.conn.executemany("UPDATE sources SET closed_at=? WHERE id=?", [(started, m["id"]) for m in missing])
+                result["marked"] += len(missing)
+                if not auto_trash or not fresh:
+                    continue
+                if len(fresh) >= 10 and len(fresh) > open_now:
+                    result["notes"].append(f"{len(fresh)} of {len(fresh) + open_now} tabs on {device} vanished at once, so not moved to Trash")
+                    continue
+                for bid in {m["bookmark_id"] for m in fresh}:
+                    b = self.conn.execute("SELECT * FROM bookmarks WHERE id=?", (bid,)).fetchone()
+                    still_open = self.conn.execute(
+                        "SELECT 1 FROM sources WHERE bookmark_id=? AND closed_at IS NULL", (bid,)).fetchone()
+                    if (b["deleted_at"] or still_open or b["starred"] or b["status"] != "inbox" or b["remarks"]
+                            or (b["category_id"] and b["category_assigned_by"] == "user")):
+                        continue
+                    self._set_deleted(bid, started, "delete", {"reason": "closed_tab", "device": device})
+                    result["trashed"] += 1
+        return result
 
     def record_failed_run(self, source_type: str, error: str, params: dict | None = None) -> int:
         """Record a run that could not start (e.g. permission denied) so it shows in the import history."""
@@ -255,7 +298,7 @@ class Library:
             (source_type, source_ref, locator, raw_url),
         ).fetchone()
         if existing is not None:
-            self.conn.execute("UPDATE sources SET last_seen_at=? WHERE id=?", (now, existing["id"]))
+            self.conn.execute("UPDATE sources SET last_seen_at=?, closed_at=NULL WHERE id=?", (now, existing["id"]))
         else:
             self._insert_source(bookmark_id, source_type, source_ref, locator, raw_url, item.title, event_at, now, run_id)
 
@@ -408,6 +451,8 @@ class Library:
         limit: int = 100,
         offset: int = 0,
         category: str | int | None = None,
+        trashed_days: int | None = None,
+        trash_reason: str | None = None,
     ) -> dict[str, Any]:
         """One page for the viewer: filters combine (view AND search AND status AND source AND category), plus the total.
         `category` is a category id, or 'none' for uncategorised."""
@@ -422,6 +467,12 @@ class Library:
             join = " JOIN bookmarks_fts f ON f.rowid = b.id"
             where.append("bookmarks_fts MATCH ?")
             args.append(fts)
+        if trashed_days:  # trashed within the last N days
+            where.append("b.deleted_at >= ?")
+            args.append(to_iso(datetime.now(UTC) - timedelta(days=int(trashed_days))))
+        if trash_reason in ("closed_tab", "manual"):
+            closed = "EXISTS (SELECT 1 FROM bookmark_events e WHERE e.bookmark_id = b.id AND e.kind = 'delete' AND e.data_json LIKE '%closed_tab%' AND e.at = b.deleted_at)"
+            where.append(closed if trash_reason == "closed_tab" else f"NOT {closed}")
         if status:
             where.append("b.status = ?")
             args.append(status)
@@ -437,7 +488,12 @@ class Library:
         sql = (
             "SELECT b.*, COALESCE(b.url_resolved, b.url_original) AS url, (SELECT name FROM categories c WHERE c.id = b.category_id) AS category,"
             " (SELECT json_group_array(DISTINCT CASE WHEN s.source_ref = '' THEN s.source_type ELSE s.source_ref END)"
-            "    FROM sources s WHERE s.bookmark_id = b.id) AS source_labels"
+            "    FROM sources s WHERE s.bookmark_id = b.id) AS source_labels,"
+            " (SELECT json_group_array(DISTINCT s.source_ref) FROM sources s WHERE s.bookmark_id = b.id AND s.closed_at IS NOT NULL"
+            "    AND NOT EXISTS (SELECT 1 FROM sources o WHERE o.bookmark_id = b.id AND o.source_type = s.source_type"
+            "                    AND o.source_ref = s.source_ref AND o.closed_at IS NULL)) AS closed_on,"
+            " EXISTS (SELECT 1 FROM bookmark_events e WHERE e.bookmark_id = b.id AND e.kind = 'delete'"
+            "         AND e.data_json LIKE '%closed_tab%' AND e.at = b.deleted_at) AS trashed_as_closed_tab"
             f" FROM bookmarks b{join} WHERE {cond} ORDER BY {order} LIMIT ? OFFSET ?"
         )
         items = []
@@ -446,6 +502,7 @@ class Library:
             item.pop("content_text", None)  # up to 20k chars each (CG3); the detail endpoint has it
             item["locked_fields"] = json.loads(item["locked_fields"])
             item["source_labels"] = json.loads(item["source_labels"] or "[]")
+            item["closed_on"] = json.loads(item["closed_on"] or "[]")  # devices where every tab of it has been closed
             items.append(item)
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 

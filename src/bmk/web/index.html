@@ -9,10 +9,12 @@
 </head>
 <body>
   <header class="topbar">
+    <button id="sidebar-toggle" class="sidebar-toggle" title="Show or hide the sidebar ( [ )" aria-label="Toggle sidebar" aria-expanded="true">☰</button>
     <h1>Bookmarks</h1>
     <input id="search" type="search" placeholder="Search title, URL, remarks…  ( / )" autocomplete="off">
     <button id="add-url" title="Save a link by hand; fills in a link from the clipboard">Add URL</button>
     <button id="scan" title="Read Safari iCloud Tabs now">Scan iCloud Tabs</button>
+    <button id="help-btn" class="help-btn" title="How to use this app ( ? )" aria-label="Help">?</button>
     <details class="menu" id="import-menu">
       <summary class="button" title="Import links from files or the clipboard">Import</summary>
       <div class="menu-items">
@@ -63,17 +65,16 @@
           <button data-bulk="restore" class="trash-only">Restore</button>
           <button data-bulk="clear" class="link">Clear selection</button>
         </div>
+        <div id="trash-bar" class="trash-bar" hidden></div>
         <table class="grid">
           <thead>
             <tr>
               <th class="check"><input type="checkbox" id="select-all" aria-label="Select all on this page"></th>
-              <th data-sort="saved_at">Saved at</th>
-              <th data-sort="title">Title</th>
-              <th data-sort="domain" class="domain" title="Sorts by site">URL</th>
-              <th data-sort="category" class="category">Category</th>
-              <th class="sources">Sources</th>
-              <th class="remarks">Remarks</th>
-              <th class="actions"></th>
+              <th data-sort="saved_at" data-col="saved_at">Saved at</th>
+              <th class="title"><span data-sort="title" title="Sort by title">Title</span> <span class="sort-sep">/</span> <span data-sort="domain" title="Sort by site">URL</span></th>
+              <th data-col="actions" class="actions">Actions</th>
+              <th data-sort="category" data-col="category" class="category">Category</th>
+              <th data-col="remarks" class="remarks">Remarks</th>
             </tr>
           </thead>
           <tbody id="rows"></tbody>
@@ -96,6 +97,36 @@
   </div>
   <dialog id="picker" class="picker"></dialog>
   <dialog id="adder" class="picker"></dialog>
+  <dialog id="help" class="picker help">
+    <h3>How to use Bookmarks</h3>
+    <h4>The flow</h4>
+    <ol>
+      <li><b>Collect.</b> Open tabs in Safari reach the <b>Inbox</b> by themselves (a scan runs every 30 minutes). Or press <b>Scan iCloud Tabs</b>, <b>Add URL</b>, or <b>Import</b> files or the clipboard.</li>
+      <li><b>Triage.</b> For each Inbox row press <b>✓ Keep</b>, <b>☆ Star</b> (keep and mark as important) or <b>🗑 Trash</b>. Every action has Undo. Trash can be restored at any time.</li>
+      <li><b>Find.</b> Search the title, URL, remarks and page text. Filter by category or device in the sidebar.</li>
+      <li><b>Tidy.</b> Merge <b>Duplicates</b>, and use <b>AI review</b> to approve categories the local AI proposes.</li>
+    </ol>
+    <h4>Keys</h4>
+    <table>
+      <tr><td><kbd>/</kbd></td><td>Search</td><td><kbd>?</kbd></td><td>This help</td></tr>
+      <tr><td><kbd>↓</kbd> <kbd>↑</kbd></td><td>Move</td><td><kbd>Enter</kbd></td><td>Details</td></tr>
+      <tr><td><kbd>S</kbd></td><td>Star</td><td><kbd>K</kbd></td><td>Keep</td></tr>
+      <tr><td><kbd>D</kbd></td><td>Trash</td><td><kbd>O</kbd></td><td>Open the page</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>Close details</td><td><kbd>[</kbd></td><td>Hide or show the sidebar</td></tr>
+    </table>
+    <h4>Good to know</h4>
+    <ul>
+      <li>Double-click a title or remark to edit it. An edited field is locked 🔒 and automatic updates will not change it.</li>
+      <li>Drag the edge of a column header to resize it; double-click the edge to reset. Widths are remembered in this browser. Title takes the space that is left.</li>
+      <li>Tick rows for bulk actions: Star, Keep, category, Fetch again, Trash.</li>
+      <li>A link you deleted is not added again when it is seen again. It shows under <b>Deleted but saved again</b>.</li>
+      <li>A tab closed on every device goes to Trash on its own, unless it is starred, kept, has remarks or a category you set.</li>
+      <li><b>Export</b> saves the list on screen. <b>Full backup (.json)</b> saves everything.</li>
+      <li><b>Health</b> shows the last scan and any problem. Run <code>bmk doctor</code> in a terminal for more.</li>
+      <li>Nothing leaves your Mac, except the pages bmk fetches for previews.</li>
+    </ul>
+    <form method="dialog" class="buttons"><button class="primary">Close</button></form>
+  </dialog>
   <div id="toast" class="toast" hidden></div>
   <script src="/static/app.js"></script>
 </body>

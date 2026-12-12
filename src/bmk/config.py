@@ -37,6 +37,7 @@ class Config:
     )
     cloudtabs_devices: list[str] = field(default_factory=lambda: _env_list("BMK_CLOUDTABS_DEVICES"))
     cloudtabs_exclude_devices: list[str] = field(default_factory=lambda: _env_list("BMK_CLOUDTABS_EXCLUDE_DEVICES"))
+    cloudtabs_auto_trash: bool = field(default_factory=lambda: _env_bool("BMK_CLOUDTABS_AUTO_TRASH", True))
     resurrect_on_new_save: bool = field(default_factory=lambda: _env_bool("BMK_RESURRECT_ON_NEW_SAVE", False))
     display_tz: str = field(default_factory=lambda: os.getenv("BMK_DISPLAY_TZ", "Asia/Singapore"))
     poll_interval: int = field(default_factory=lambda: int(os.getenv("BMK_POLL_INTERVAL", "1800")))

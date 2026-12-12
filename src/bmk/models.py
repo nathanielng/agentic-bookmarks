@@ -44,6 +44,7 @@ class ImportSummary:
     source_type: str
     counts: dict[str, int] = field(default_factory=lambda: {o: 0 for o in OUTCOMES})
     error: str | None = None
+    closed: dict = field(default_factory=dict)  # cloudtabs: {"marked": n, "trashed": n, "notes": [...]}
 
     @property
     def seen(self) -> int:
@@ -51,7 +52,10 @@ class ImportSummary:
 
     def line(self) -> str:
         parts = [f"{k}={v}" for k, v in self.counts.items() if v]
-        return f"run {self.run_id} [{self.source_type}] seen={self.seen} " + " ".join(parts)
+        line = f"run {self.run_id} [{self.source_type}] seen={self.seen} " + " ".join(parts)
+        if self.closed.get("marked"):
+            line += f" closed={self.closed['marked']} trashed_closed={self.closed['trashed']}"
+        return line + "".join(f" ({n})" for n in self.closed.get("notes", []))
 
 
 EDITABLE_FIELDS = ("title", "url", "remarks", "saved_at", "status", "starred", "category_id")
