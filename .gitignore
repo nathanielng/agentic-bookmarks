@@ -14,6 +14,14 @@ dist/
 *.db-shm
 !tests/fixtures/*.db
 backup*.json
+# exports and snapshots hold your bookmarks; the repository is public
+*-backup.json
+bookmarks-*.csv
+bookmarks-*.html
+bookmarks-*.md
+bookmarks-*.jsonl
+*.db.gz
+sync_state.json
 chrome-profile/
 
 # macOS
