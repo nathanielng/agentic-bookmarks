@@ -110,7 +110,7 @@ def apply_op(lib: Library, op: Op) -> tuple[str, str | None]:
     return "applied", ", ".join(f"{k} changed here later" for k in sorted(set(op.fields) - set(fields))) or None
 
 
-def _record(lib: Library, op_id: str, op_type: str | None, outcome: str, detail: str | None) -> None:
+def record(lib: Library, op_id: str, op_type: str | None, outcome: str, detail: str | None) -> None:
     lib.conn.execute(
         "INSERT OR IGNORE INTO applied_ops (op_id, op_type, applied_at, outcome, detail) VALUES (?, ?, ?, ?, ?)",
         (op_id, op_type, now_utc(), outcome, detail),
@@ -139,6 +139,6 @@ def apply_pending(lib: Library, store) -> dict[str, int]:
             outcome, detail = apply_op(lib, op)
         except (ValueError, LookupError, TypeError) as exc:
             outcome, detail = "failed", str(exc)
-        _record(lib, op_id, op_type, outcome, detail)
+        record(lib, op_id, op_type, outcome, detail)
         counts[outcome] += 1
     return counts

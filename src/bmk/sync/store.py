@@ -1,6 +1,7 @@
 """Where snapshots and operations live: an S3 bucket, or a folder (file://…) for trying sync without AWS."""
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..config import Config
@@ -25,6 +26,14 @@ class DirStore:
     def get(self, key: str) -> bytes | None:
         path = self.root / key
         return path.read_bytes() if path.is_file() else None
+
+    def stat(self, key: str) -> tuple[str, datetime] | None:
+        """(a version that changes with the content, when it was written), or None if there is no such key."""
+        try:
+            found = (self.root / key).stat()
+        except FileNotFoundError:
+            return None
+        return f"{found.st_mtime_ns}-{found.st_size}", datetime.fromtimestamp(found.st_mtime, UTC)
 
     def list(self, prefix: str) -> list[str]:
         base = self.root / prefix
@@ -64,6 +73,15 @@ class S3Store:
             if getattr(exc, "response", {}).get("Error", {}).get("Code") == "NoSuchKey":
                 return None
             raise StoreError(f"cannot read {key} from s3://{self.bucket}: {exc}") from exc
+
+    def stat(self, key: str) -> tuple[str, datetime] | None:
+        try:
+            head = self.client.head_object(Bucket=self.bucket, Key=self.prefix + key)
+        except Exception as exc:
+            if getattr(exc, "response", {}).get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+                return None
+            raise StoreError(f"cannot check {key} in s3://{self.bucket}: {exc}") from exc
+        return head["ETag"], head["LastModified"]
 
     def list(self, prefix: str) -> list[str]:
         keys, token = [], None

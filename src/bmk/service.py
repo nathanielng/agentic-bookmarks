@@ -85,6 +85,7 @@ class Library:
         self.conn = conn
         self.config = config or get_config()
         self.actor = actor
+        self.min_new_id: int | None = None  # cloud copies number new bookmarks from here
 
     @classmethod
     def open(cls, config: Config | None = None, actor: str = "cli") -> "Library":
@@ -269,10 +270,14 @@ class Library:
         if bookmark is None:
             remarks = "\n".join(f"{k}: {v}" for k, v in item.extra.items() if v) or None
             cur = self.conn.execute(
-                "INSERT INTO bookmarks (url_original, url_canonical, url_loose, title, title_source, domain,"
+                "INSERT INTO bookmarks (id, url_original, url_canonical, url_loose, title, title_source, domain,"
                 " saved_at, saved_at_source, imported_at, updated_at, remarks)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                # a NULL id means the next free one
+                " VALUES (CASE WHEN ? IS NOT NULL THEN max(?, (SELECT coalesce(max(id), 0) + 1 FROM bookmarks)) END,"
+                " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
+                    self.min_new_id,
+                    self.min_new_id,
                     raw_url,
                     canonical,
                     urls.loose_key(canonical),

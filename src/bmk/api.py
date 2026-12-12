@@ -1,11 +1,15 @@
 """HTTP API and web UI (PLAN05 §10): a thin adapter over bmk.service.Library, bound to 127.0.0.1.
 
 Protection against other local web pages:
-- Only Host: 127.0.0.1 / localhost is accepted, which defeats DNS rebinding.
+- Only Host: 127.0.0.1 / localhost (plus BMK_ALLOWED_HOSTS) is accepted, which defeats DNS rebinding.
 - Every write needs the X-BMK-Token header. The token is in a 0600 file and is injected into the served
   index.html; a cross-origin page can neither read that page nor send the custom header (no CORS).
+
+Cloud mode (BMK_MODE=cloud, see bmk.cloud) serves a copy of the library: only the routes in CLOUD_ROUTES
+answer, and the token comes from BMK_TOKEN so that every instance has the same one. There is no login yet.
 """
 
+import re
 import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -25,10 +29,19 @@ from .config import Config, get_config
 from .ingest.cloudtabs import CloudTabsError, CloudTabsPermissionDenied, run_import
 from .models import STATUSES
 from .service import Conflict, Library, NotFound
+from .sync.store import StoreError, open_store
 
 TOKEN_HEADER = "X-BMK-Token"
 WRITE_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
 MAX_UPLOAD = 50 * 1024 * 1024
+# Everything cloud mode answers; anything else is refused. Full backup (export?format=json) is refused too.
+CLOUD_ROUTES = [(set(methods.split()), re.compile(path)) for methods, path in (
+    ("GET HEAD", r"/|/static/.+"),
+    ("GET", r"/api/(health|meta|categories|runs|export|doctor)|/api/runs/\d+/items"),
+    ("GET POST", r"/api/bookmarks"),
+    ("GET PATCH DELETE", r"/api/bookmarks/\d+"),
+    ("POST", r"/api/bookmarks/bulk|/api/bookmarks/\d+/restore"),
+)]  # fmt: skip
 
 
 def load_token(config: Config) -> str:
@@ -52,13 +65,24 @@ def _worker_class():
     return Worker
 
 
-def create_app(config: Config | None = None, background: bool = False) -> FastAPI:
+def create_app(config: Config | None = None, background: bool = False, store=None) -> FastAPI:
     """`background` runs the enrichment worker in a thread (bmk serve); tests leave it off."""
     config = config or get_config()
-    token = load_token(config)
-    dbmod.connect(config.db_path).close()  # create / migrate up front, not on the first request
+    if config.mode not in ("local", "cloud"):
+        raise ValueError("BMK_MODE must be local or cloud")
+    replica = None
+    if config.mode == "cloud":
+        from .cloud import Replica
+
+        if not config.cloud_token:
+            raise ValueError("cloud mode needs BMK_TOKEN: a long random secret, the same on every instance")
+        token = config.cloud_token
+        replica = Replica(config, store or open_store(config))
+    else:
+        token = load_token(config)
+        dbmod.connect(config.db_path).close()  # create / migrate up front, not on the first request
     web_dir = resources.files("bmk") / "web"
-    Worker = _worker_class() if config.enrich else None
+    Worker = _worker_class() if config.enrich and replica is None else None
     worker = None
     if background and Worker is not None:
         from .enrich.worker import BackgroundWorker
@@ -72,24 +96,38 @@ def create_app(config: Config | None = None, background: bool = False) -> FastAP
 
     def after_ingest() -> None:
         """New bookmarks: look for duplicates now, and fetch their pages in the background."""
+        if replica is not None:
+            return  # the Mac does both
         with library() as lib:
             dedupe.scan(lib)
         kick()
 
     app = FastAPI(title="bmk", version=__version__, docs_url=None, redoc_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", *config.allowed_hosts])
+    app.state.replica = replica
+
+    @app.exception_handler(StoreError)
+    async def store_unreachable(request: Request, exc: StoreError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=503)
 
     @app.middleware("http")
     async def require_token(request: Request, call_next):
         if request.method in WRITE_METHODS and request.url.path.startswith("/api/"):
             if not secrets.compare_digest(request.headers.get(TOKEN_HEADER, ""), token):
                 return JSONResponse({"detail": "missing or wrong API token"}, status_code=403)
+        if replica is not None:
+            method, path = request.method, request.url.path
+            if not any(method in methods and pattern.fullmatch(path) for methods, pattern in CLOUD_ROUTES):
+                return JSONResponse({"detail": "not available in the cloud"}, status_code=403)
         return await call_next(request)
 
     @contextmanager
     def library() -> Iterator[Library]:
         # One connection per request, opened in the worker thread that uses it.
-        lib = Library(dbmod.connect(config.db_path, migrate=False), config, actor="web")
+        if replica is None:
+            lib = Library(dbmod.connect(config.db_path, migrate=False), config, actor="web")
+        else:
+            lib = replica.library()
         try:
             yield lib
         except NotFound as exc:
@@ -106,7 +144,7 @@ def create_app(config: Config | None = None, background: bool = False) -> FastAP
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     def index() -> str:
         html = (web_dir / "index.html").read_text(encoding="utf-8")
-        return html.replace("{{BMK_TOKEN}}", token).replace("{{BMK_VERSION}}", __version__)
+        return html.replace("{{BMK_TOKEN}}", token).replace("{{BMK_VERSION}}", __version__).replace("{{BMK_MODE}}", config.mode)
 
     class _Fresh(StaticFiles):
         """Make the browser re-check the UI files each time (cheap: they are local), so an update shows at once."""
@@ -128,7 +166,7 @@ def create_app(config: Config | None = None, background: bool = False) -> FastAP
     def meta(view: str = "active", source_type: str | None = None, source_ref: str | None = None, q: str | None = None) -> dict[str, Any]:
         """Sidebar data. List counts are within the selected source, source counts within the selected list."""
         with library() as lib:
-            return {
+            data = {
                 "counts": lib.view_counts(source_type, source_ref, q),
                 "sources": lib.source_refs(view),
                 "last_cloudtabs_run": lib.last_run("cloudtabs"),
@@ -143,6 +181,9 @@ def create_app(config: Config | None = None, background: bool = False) -> FastAP
                 "pending_changesets": lib.conn.execute("SELECT COUNT(*) FROM changesets WHERE status IN ('pending', 'partial')").fetchone()[0],
                 "ai_jobs_active": lib.conn.execute("SELECT COUNT(*) FROM ai_jobs WHERE state IN ('queued', 'running')").fetchone()[0],
             }
+            if replica is not None:  # what only the Mac can act on is left out
+                data |= {"last_cloudtabs_run": None, "duplicates": 0, "pending_changesets": 0, "cloud": replica.status(lib.conn)}
+            return data
 
     @app.get("/api/bookmarks")
     def bookmarks(
@@ -183,6 +224,9 @@ def create_app(config: Config | None = None, background: bool = False) -> FastAP
 
     @app.get("/api/doctor")
     def health_checks() -> list[dict[str, Any]]:
+        if replica is not None:
+            with library() as lib:
+                return replica.checks(lib.conn)
         return [c.as_dict() for c in doctor.run_checks(config)]
 
     @app.get("/api/log")
@@ -195,6 +239,8 @@ def create_app(config: Config | None = None, background: bool = False) -> FastAP
     ) -> Response:
         """`json` is the full backup; the other formats export one list (the UI passes its current filters)."""
         if format == "json":
+            if replica is not None:  # can be larger than a Lambda response
+                raise HTTPException(403, "the full backup is not available in the cloud")
             with library() as lib:
                 data = lib.export_backup()
             return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="bmk-backup.json"'})

@@ -1066,7 +1066,7 @@ def serve(
     port: Annotated[Optional[int], typer.Option(help="Port on 127.0.0.1 (default: BMK_PORT or 8765).")] = None,
     open_browser: Annotated[bool, typer.Option("--open", help="Open the UI in the default browser.")] = False,
 ) -> None:
-    """Run the web UI and API on 127.0.0.1."""
+    """Run the web UI and API on 127.0.0.1. With BMK_MODE=cloud, try the cloud version here (PLAN06)."""
     try:
         import uvicorn
 
@@ -1076,13 +1076,17 @@ def serve(
     cfg = get_config()
     port = port or cfg.port
     url = f"http://127.0.0.1:{port}/"
-    console.print(f"bmk UI at {url}  (Ctrl-C to stop)")
+    try:
+        web_app = create_app(cfg, background=True)
+    except (ValueError, RuntimeError) as exc:
+        _fail(str(exc))
+    console.print(f"bmk UI at {url}  (Ctrl-C to stop){'  [cloud mode]' if cfg.mode == 'cloud' else ''}")
     if open_browser:
         import threading
         import webbrowser
 
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
-    uvicorn.run(create_app(cfg, background=True), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(web_app, host="127.0.0.1", port=port, log_level="warning")
 
 
 _STATUS_STYLE = {"ok": "[green]OK  [/green]", "warn": "[yellow]WARN[/yellow]", "fail": "[red]FAIL[/red]"}

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="bmk-token" content="{{BMK_TOKEN}}">
+  <meta name="bmk-mode" content="{{BMK_MODE}}">
   <title>Bookmarks</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
@@ -12,10 +13,11 @@
     <button id="sidebar-toggle" class="sidebar-toggle" title="Show or hide the sidebar ( [ )" aria-label="Toggle sidebar" aria-expanded="true">☰</button>
     <h1>Bookmarks</h1>
     <input id="search" type="search" placeholder="Search title, URL, remarks…  ( / )" autocomplete="off">
+    <span id="snapshot" class="snapshot cloud-only"></span>
     <button id="add-url" title="Save a link by hand; fills in a link from the clipboard">Add URL</button>
-    <button id="scan" title="Read Safari iCloud Tabs now">Scan iCloud Tabs</button>
+    <button id="scan" class="local-only" title="Read Safari iCloud Tabs now">Scan iCloud Tabs</button>
     <button id="help-btn" class="help-btn" title="How to use this app ( ? )" aria-label="Help">?</button>
-    <details class="menu" id="import-menu">
+    <details class="menu local-only" id="import-menu">
       <summary class="button" title="Import links from files or the clipboard">Import</summary>
       <div class="menu-items">
         <button data-import="files" title="RTF, HTML, Markdown, CSV or Excel; a file already imported is skipped">Files…</button>
@@ -30,7 +32,7 @@
         <button data-export="csv">Spreadsheet (.csv)</button>
         <button data-export="markdown">Markdown (.md)</button>
         <button data-export="jsonl">JSON lines (.jsonl)</button>
-        <button data-export="json" title="Everything, restorable with bmk import-backup">Full backup (.json)</button>
+        <button data-export="json" class="local-only" title="Everything, restorable with bmk import-backup">Full backup (.json)</button>
       </div>
     </details>
   </header>
@@ -44,9 +46,9 @@
       <ul id="sources"></ul>
       <h2>System</h2>
       <ul>
-        <li><a href="#" data-panel="review" title="Changes the AI (or an agent) proposed, waiting for you">AI review<span class="count" id="review-count"></span></a></li>
-        <li><a href="#" data-panel="categories" title="Add, rename or remove categories; ask the AI to suggest them">Manage categories</a></li>
-        <li><a href="#" data-panel="duplicates" title="Bookmarks that look like the same page">Duplicates<span class="count" id="dup-count"></span></a></li>
+        <li class="local-only"><a href="#" data-panel="review" title="Changes the AI (or an agent) proposed, waiting for you">AI review<span class="count" id="review-count"></span></a></li>
+        <li class="local-only"><a href="#" data-panel="categories" title="Add, rename or remove categories; ask the AI to suggest them">Manage categories</a></li>
+        <li class="local-only"><a href="#" data-panel="duplicates" title="Bookmarks that look like the same page">Duplicates<span class="count" id="dup-count"></span></a></li>
         <li><a href="#" data-panel="runs">Import runs</a></li>
         <li><a href="#" data-panel="health">Health</a></li>
       </ul>
@@ -60,7 +62,7 @@
           <button data-bulk="status:kept">Keep</button>
           <button data-bulk="status:inbox">Back to Inbox</button>
           <select id="bulk-category" aria-label="Set category" title="Set the category of the selected bookmarks"></select>
-          <button data-bulk="refetch">Fetch again</button>
+          <button data-bulk="refetch" class="local-only">Fetch again</button>
           <button data-bulk="delete" class="danger">Move to Trash</button>
           <button data-bulk="restore" class="trash-only">Restore</button>
           <button data-bulk="clear" class="link">Clear selection</button>
@@ -114,6 +116,7 @@
       <tr><td><kbd>D</kbd></td><td>Trash</td><td><kbd>O</kbd></td><td>Open the page</td></tr>
       <tr><td><kbd>Esc</kbd></td><td>Close details</td><td><kbd>[</kbd></td><td>Hide or show the sidebar</td></tr>
     </table>
+    <p class="cloud-only"><b>This is the cloud copy.</b> You can read, search, keep, star, trash, restore, edit titles and remarks, set categories and add URLs. Your Mac applies those changes at its next sync. Scanning, importing, duplicates and AI review happen on the Mac.</p>
     <h4>Good to know</h4>
     <ul>
       <li>Double-click a title or remark to edit it. An edited field is locked 🔒 and automatic updates will not change it.</li>

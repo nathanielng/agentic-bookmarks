@@ -1,6 +1,6 @@
 # Cloud access — serverless, Mac stays the master
 
-*12 Dec 2026 · Phase 1 built; phases 2–5 not yet. Extends PLAN05 §9 (storage, backup and sync).*
+*12 Dec 2026 · Phases 1–2 built; phases 3–5 not yet. Extends PLAN05 §9 (storage, backup and sync).*
 
 ## 1. Goal
 
@@ -70,7 +70,9 @@ Replay rules (shared code, used by both sides):
 - Edits lock fields, as user edits do now (`actor="cloud"`).
 - An added URL has a temporary ID in the cloud until the Mac publishes. Later operations find it by URL.
 - A bulk action is one operation per bookmark.
-- A failed operation is recorded with its error and shown in the Health panel; it does not block the rest.
+- A failed operation is recorded with its error and shown in the cloud's Health panel; it does not block the rest.
+- Bookmarks added in the cloud are numbered from 1,000,000,000, so a temporary ID never names a different bookmark
+  once the Mac's snapshot arrives.
 
 ### 4.3 What the published copy leaves out
 
@@ -100,14 +102,15 @@ Effort is a rough estimate for agent-assisted work.
 - **Also fixed:** a run that proposed nothing was marked failed when auto-approve was on.
 - Tests with a folder store: replay twice, out-of-date IDs, merge, auto-trash against Keep, edits on both sides.
 
-### Phase 2 — cloud mode of the web app (about 1 day)
-- `BMK_MODE=cloud`: writes go through operations; routes outside §4.2 are refused, not just hidden in the UI.
-- Allowed hosts from configuration (`api.py` allows only localhost now).
-- One write token shared by all Lambda instances; `load_token` now creates one per machine.
-- Turn off the background worker, doctor, launchd log, server clipboard, imports and AI jobs.
-- Leave full export off: the JSON backup can exceed Lambda's 6 MB response limit.
-- Check that `tldextract` works with a read-only filesystem (cache in `/tmp` or use its bundled list).
-- UI: show when the snapshot was published, and how many changes wait for the Mac.
+### Phase 2 — cloud mode of the web app (built 12 Dec 2026)
+- `BMK_MODE=cloud` (`bmk/cloud.py`): a copy of the snapshot in a temporary folder; changes are sent as operations.
+- Only the routes listed in `api.CLOUD_ROUTES` answer. No full backup: it can exceed Lambda's 6 MB response limit.
+- `BMK_TOKEN` (one write token for every instance) and `BMK_ALLOWED_HOSTS`.
+- No background worker, page fetching, launchd log, server clipboard, imports, merges or AI. Health shows the
+  snapshot's age, changes waiting for the Mac and failed changes.
+- `tldextract` already uses its bundled list, so a read-only filesystem is fine.
+- Tried on the Mac with a folder store; with 765 bookmarks the snapshot is 5.4 MB and the first request takes 0.1 s
+  (plus the S3 download on Lambda).
 
 ### Phase 3 — login (about 1 day)
 - User pool: **self-sign-up off**, TOTP MFA required, one user.

@@ -2,6 +2,9 @@
 "use strict";
 
 const TOKEN = document.querySelector('meta[name="bmk-token"]').content;
+// Cloud mode: a copy of the library; scanning, fetching, imports, merges and AI stay on the Mac.
+const CLOUD = document.querySelector('meta[name="bmk-mode"]')?.content === "cloud";
+document.body.classList.toggle("cloud", CLOUD);
 const APPROXIMATE = new Set(["first_seen_initial", "file_birthtime", "file_mtime"]);
 const VIEW_LABELS = {
   inbox: "Inbox",
@@ -129,6 +132,18 @@ function showError(err) {
   console.error(err);
 }
 
+function cloudStatus(cloud) {
+  const { published_at: published, waiting, outdated } = cloud;
+  $("#snapshot").textContent = published
+    ? `Copy from ${fmtDate(published)}${waiting ? ` · ${waiting} change${waiting === 1 ? "" : "s"} waiting for your Mac` : ""}`
+    : "";
+  const b = $("#banner");
+  const problem = outdated ? "Your Mac runs a newer version: deploy the cloud app. Changes are off until then."
+    : published ? "" : "Nothing has been published yet. Run bmk sync on your Mac.";
+  if (problem) fill(b, el("strong", {}, problem));
+  b.hidden = !problem;
+}
+
 function banner(run) {
   const b = $("#banner");
   if (!run || !run.error) {
@@ -180,7 +195,8 @@ async function loadMeta() {
   fill($("#categories"),
     ...meta.categories.map((c) => catLink(c.id, c.name, c.bookmarks || "", c.description || `Only ${c.name}`)),
     meta.categories.length ? catLink("none", "Uncategorised", meta.uncategorised || "", "Bookmarks without a category")
-      : el("li", {}, el("a", { href: "#", class: "muted", onclick: (e) => { e.preventDefault(); openPanel("categories"); } }, "Set up categories…")),
+      : CLOUD ? el("li", {}, el("span", { class: "muted" }, "None yet: set them up on your Mac"))
+        : el("li", {}, el("a", { href: "#", class: "muted", onclick: (e) => { e.preventDefault(); openPanel("categories"); } }, "Set up categories…")),
   );
   fill($("#bulk-category"), el("option", { value: "" }, "Category…"), el("option", { value: "0" }, "— none —"),
     ...meta.categories.map((c) => el("option", { value: c.id }, c.name)));
@@ -203,7 +219,8 @@ async function loadMeta() {
     a.classList.toggle("active", state.panel === a.dataset.panel);
   }
   $("#dup-count").textContent = meta.duplicates || "";
-  banner(meta.last_cloudtabs_run);
+  if (meta.cloud) cloudStatus(meta.cloud);
+  else banner(meta.last_cloudtabs_run);
 }
 
 function showPanel(panel) {
@@ -729,7 +746,7 @@ async function openDetail(id) {
     b.aliases.length > 1 ? row("Aliases", el("ul", {}, ...b.aliases.map((a) => el("li", {}, `${a.kind}: ${a.url_canonical}`)))) : null,
     row("Saved at",
       el("span", {}, fmtDate(b.saved_at, b.saved_at_source), " ", el("span", { class: "muted" }, `(${b.saved_at_source})`)),
-      el("div", { class: "inline" }, dateInput,
+      el("div", { class: "inline local-only" }, dateInput,
         el("button", { onclick: () => dateInput.value && save({ saved_at: new Date(dateInput.value).toISOString() }) }, "Set")),
     ),
     b.deleted_at ? null : row("Category",
@@ -754,7 +771,7 @@ async function openDetail(id) {
         : el("span", {}, "merged into ", el("a", { href: "#", onclick: (e) => { e.preventDefault(); openDetail(m.survivor_id); } }, `#${m.survivor_id}`)),
       ` · ${m.reason}`,
       m.reverted_at ? el("span", { class: "muted" }, ` · undone ${fmtDate(m.reverted_at)}`)
-        : el("button", { class: "link", title: "Separate them again; they won't be proposed as duplicates again",
+        : el("button", { class: "link local-only", title: "Separate them again; they won't be proposed as duplicates again",
           onclick: () => unmerge([m.id], b.id) }, "Undo merge"),
     ))) : null,
     b.events.length ? el("h3", {}, "History") : null,
@@ -836,7 +853,7 @@ function fetchInfo(b) {
       }
     },
   }, b.fetch_status === "pending" ? "Fetch now" : "Fetch again");
-  return [...parts, el("div", { class: "inline" }, button)];
+  return [...parts, el("div", { class: "inline local-only" }, button)];
 }
 
 // ------------------------------------------------------------------ runs and health panels
@@ -890,11 +907,13 @@ async function loadHealth() {
       el("span", { class: "pill" }, c.status.toUpperCase()), el("strong", {}, c.name), el("div", {}, c.detail),
       c.fix && c.status !== "ok" ? el("pre", {}, c.fix) : null,
     ))),
-    el("h3", {}, "Page fetching"),
-    queueLine(),
-    el("h3", {}, "Background scan log"),
-    el("div", { class: "inline" }, el("button", { onclick: () => loadLog().catch(showError) }, "Show log")),
-    el("div", { id: "scan-log" }),
+    ...(CLOUD ? [] : [
+      el("h3", {}, "Page fetching"),
+      queueLine(),
+      el("h3", {}, "Background scan log"),
+      el("div", { class: "inline" }, el("button", { onclick: () => loadLog().catch(showError) }, "Show log")),
+      el("div", { id: "scan-log" }),
+    ]),
   );
 }
 
@@ -936,10 +955,12 @@ let refreshSeq = 0;
 async function refresh() {
   const seq = ++refreshSeq; // a slower, older response must not overwrite a newer one
   try {
+    const tz = state.tz;
     const meta = loadMeta();
     if (state.panel === "bookmarks") {
       await Promise.all([meta, loadBookmarks(seq)]);
-      if (state.q && seq === refreshSeq) renderRows(); // the empty-state "Found in" needs the counts
+      // Redraw if the rows may have been drawn before the counts ("Found in") or the time zone arrived.
+      if ((state.q || state.tz !== tz) && seq === refreshSeq) renderRows();
     } else await meta;
     if (state.panel === "runs") await loadRuns();
   } catch (err) {

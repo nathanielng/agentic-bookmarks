@@ -160,7 +160,7 @@ calibrated probability, so everything waits for review until you set `BMK_BEDROC
 Models AWS sells itself (Qwen, Amazon Nova, gpt-oss) are billed as Bedrock usage. Claude is billed through AWS
 Marketplace, which promotional credits often don't cover.
 
-## Cloud sync (in progress)
+## Cloud access (in progress)
 
 Phase 1 of [planning/PLAN06_CLOUD.md](planning/PLAN06_CLOUD.md): the Mac side. There is no cloud app yet.
 
@@ -173,6 +173,19 @@ BMK_SYNC_BUCKET=file:///tmp/bmk-sync bmk sync --no-scan   # a folder, to try it 
 anything changed. Existing categories are part of the snapshot; new bookmarks stay uncategorised unless you set
 `BMK_SYNC_CATEGORIZE=true`. With `BMK_SYNC_BUCKET` set when you run
 `bmk launchd install`, the background scan runs it instead of `bmk ingest cloudtabs`.
+
+**Trying the cloud version on your Mac.** `BMK_MODE=cloud` serves a copy of what `bmk sync` published, and
+records your changes for the next sync to apply. To try it with a folder in place of S3:
+
+```bash
+export BMK_SYNC_BUCKET=file://$HOME/.local/share/bmk/sync
+bmk sync
+BMK_MODE=cloud BMK_TOKEN=$(openssl rand -hex 32) bmk serve --port 8799
+```
+
+You can read, search, keep, star, trash, restore, edit titles and remarks, set categories and add URLs.
+Scanning, fetching, imports, duplicates, AI and the full backup stay on the Mac. There is no login yet
+(plan phase 3), so don't expose it to a network.
 
 ## MCP server
 
