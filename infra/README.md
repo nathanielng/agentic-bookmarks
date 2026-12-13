@@ -3,7 +3,7 @@
 Reads and triage from any browser, behind a Cognito sign-in. Design: [planning/PLAN06_CLOUD.md](../planning/PLAN06_CLOUD.md).
 The Mac stays the master; the cloud holds a copy of the library.
 
-**Not yet deployed anywhere**, so expect to fix an IAM permission or two on the first run.
+First deployed on 12 Dec 2026; the first build passed.
 
 | File | What | Deployed |
 |---|---|---|
@@ -30,33 +30,12 @@ aws cloudformation describe-stacks --region ap-southeast-1 --stack-name bmk-pipe
 ```
 
 The pipeline starts by itself and creates the app stack, `bmk`. `AppUrl` answers "Not Found" until it has finished.
-Cognito emails you a temporary password.
+Cognito emails you a temporary password. Sending it again is in the main README.
 
-## 3. Give the Mac access to the bucket
+## 3. Sign in and connect the Mac
 
-Create an IAM user that can do only what `bmk sync` needs, using the `MacSyncPolicyArn` output:
-
-```bash
-aws iam create-user --user-name bmk-mac
-aws iam attach-user-policy --user-name bmk-mac --policy-arn <MacSyncPolicyArn>
-aws iam create-access-key --user-name bmk-mac      # shown once
-aws configure --profile bmk-sync                   # paste it here, with your Region
-```
-
-## 4. Point the Mac at it
-
-```bash
-export BMK_SYNC_BUCKET=<DataBucketName> BMK_SYNC_PROFILE=bmk-sync BMK_SYNC_REGION=ap-southeast-1
-~/.local/share/bmk/venv/bin/bmk export -o ~/bmk-backup.json   # the new version upgrades the database
-scripts/install-stable.sh                                     # the background job now runs `bmk sync`
-~/.local/share/bmk/venv/bin/bmk sync                          # publish the first snapshot
-```
-
-## 5. Sign in and check
-
-Open `AppUrl`, sign in with the temporary password, set a new one and add the code to an authenticator app.
-Then: a private window shows only the sign-in page; a change made on your phone appears on the Mac after
-`bmk sync`.
+Follow [Using the cloud version](../README.md#using-the-cloud-version) in the main README. Then check: a private
+window shows only the sign-in page, and a change made on your phone appears on the Mac after `bmk sync`.
 
 ## Later
 

@@ -1,6 +1,6 @@
 # Cloud access — serverless, Mac stays the master
 
-*12 Dec 2026 · Phases 1–4 built, nothing deployed; phase 5 not yet. Extends PLAN05 §9 (storage, backup and sync).*
+*12 Dec 2026 · Phases 1–4 built and deployed; phase 5 (checks) not yet. Extends PLAN05 §9 (storage, backup and sync).*
 
 ## 1. Goal
 
@@ -121,7 +121,7 @@ Effort is a rough estimate for agent-assisted work.
 - On an expired session, the UI reloads to sign in again.
 - `BMK_AUTH=off` is for trying cloud mode on the Mac, and then only localhost is accepted.
 
-### Phase 4 — infrastructure and pipeline (written 12 Dec 2026; not deployed)
+### Phase 4 — infrastructure and pipeline (deployed 12 Dec 2026)
 Deploy steps are in `infra/README.md`.
 - `infra/pipeline.yaml`, deployed by hand: data bucket (public access blocked, encrypted, versioned), HTTP API with
   throttling, user pool (no self sign-up, authenticator app required, one user), pipeline, and the policy for the

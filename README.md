@@ -160,7 +160,7 @@ calibrated probability, so everything waits for review until you set `BMK_BEDROC
 Models AWS sells itself (Qwen, Amazon Nova, gpt-oss) are billed as Bedrock usage. Claude is billed through AWS
 Marketplace, which promotional credits often don't cover.
 
-## Cloud access (in progress)
+## Cloud access
 
 Phase 1 of [planning/PLAN06_CLOUD.md](planning/PLAN06_CLOUD.md): the Mac side. There is no cloud app yet.
 
@@ -173,6 +173,54 @@ BMK_SYNC_BUCKET=file:///tmp/bmk-sync bmk sync --no-scan   # a folder, to try it 
 anything changed. Existing categories are part of the snapshot; new bookmarks stay uncategorised unless you set
 `BMK_SYNC_CATEGORIZE=true`. With `BMK_SYNC_BUCKET` set when you run
 `bmk launchd install`, the background scan runs it instead of `bmk ingest cloudtabs`.
+
+### Using the cloud version
+
+For after the stacks are deployed ([infra/README.md](infra/README.md)). This repository is public, so the
+commands look your address, bucket and user pool up instead of naming them.
+
+```bash
+export AWS_REGION=ap-southeast-1   # where you deployed
+output() { aws cloudformation describe-stacks --stack-name bmk-pipeline \
+  --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+output AppUrl                      # the page to open: bookmark it
+```
+
+**First sign-in.** Open the page. Your username is your email address and the temporary password is in the email
+from Cognito (check spam). Set a new password of at least 14 characters, then scan the QR code with an
+authenticator app. From then on you sign in with email, password and the current code; a session lasts 12 hours.
+
+**Temporary password lost or expired** (it lasts 7 days, and "Forgot password" doesn't work before your first
+sign-in). Send a new one:
+
+```bash
+aws cognito-idp admin-create-user --user-pool-id "$(output UserPoolId)" --username <your email> --message-action RESEND
+```
+
+There is deliberately no button for this on the sign-in page: anyone on the internet could press it.
+
+**Connect your Mac** (once). The page stays empty until the Mac publishes.
+
+```bash
+aws iam create-user --user-name bmk-mac
+aws iam attach-user-policy --user-name bmk-mac --policy-arn "$(output MacSyncPolicyArn)"
+aws iam create-access-key --user-name bmk-mac      # the secret is shown once
+aws configure --profile bmk-sync                   # paste it here, with your Region
+
+cat >> ~/.zshrc <<EOF
+export BMK_SYNC_BUCKET=$(output DataBucketName)
+export BMK_SYNC_PROFILE=bmk-sync
+export BMK_SYNC_REGION=$AWS_REGION
+EOF
+source ~/.zshrc
+
+~/.local/share/bmk/venv/bin/bmk export -o ~/bmk-backup.json   # the new version upgrades the database
+scripts/install-stable.sh                                     # the background job now runs `bmk sync`
+~/.local/share/bmk/venv/bin/bmk sync                          # publish now
+```
+
+The settings go in `~/.zshrc` because `install-stable.sh` copies the `BMK_*` variables of your shell into the
+background job: installing from a shell without them turns syncing off.
 
 **Trying the cloud version on your Mac.** `BMK_MODE=cloud` serves a copy of what `bmk sync` published, and
 records your changes for the next sync to apply. To try it with a folder in place of S3:
