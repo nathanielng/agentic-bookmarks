@@ -712,6 +712,7 @@ async function openDetail(id) {
   const href = safeHref(b.url);
   const dateInput = el("input", { type: "datetime-local", value: toLocalInput(b.saved_at), "aria-label": "Saved at" });
   const remarks = el("textarea", { rows: 4, "aria-label": "Remarks" }, b.remarks || "");
+  const title = el("input", { type: "text", value: b.title || "", "aria-label": "Title" });
   const save = async (fields) => {
     try {
       await api("PATCH", `/api/bookmarks/${id}`, fields);
@@ -743,6 +744,8 @@ async function openDetail(id) {
     ),
     b.deleted_at ? el("p", { class: "warn" }, `In Trash since ${fmtDate(b.deleted_at)}. It stays deleted even if the tab is seen again.`) : null,
     row("URL", el("a", { href, target: "_blank", rel: "noopener noreferrer" }, b.url)),
+    el("div", { class: "narrow-only" }, row("Title", el("div", { class: "inline" }, title,
+      el("button", { onclick: () => title.value !== (b.title || "") && save({ title: title.value }) }, "Save title")))),
     previewCard(b, href),
     b.url_canonical !== b.url ? row("Canonical", b.url_canonical) : null,
     b.aliases.length > 1 ? row("Aliases", el("ul", {}, ...b.aliases.map((a) => el("li", {}, `${a.kind}: ${a.url_canonical}`)))) : null,
@@ -1554,14 +1557,28 @@ $("#add-url").addEventListener("click", addUrl);
 
 // Sidebar: hide it for more room; the choice is kept in this browser.
 const SIDEBAR_KEY = "bmk.sidebarHidden";
+const PHONE = window.matchMedia("(max-width: 700px)"); // matches the stylesheet
 function setSidebarHidden(hidden, save = true) {
   document.querySelector(".layout").classList.toggle("sidebar-hidden", hidden);
   $("#sidebar-toggle").setAttribute("aria-expanded", String(!hidden));
-  if (save) { try { localStorage.setItem(SIDEBAR_KEY, hidden ? "1" : "0"); } catch { /* storage blocked */ } }
+  if (save && !PHONE.matches) { try { localStorage.setItem(SIDEBAR_KEY, hidden ? "1" : "0"); } catch { /* storage blocked */ } }
 }
-const toggleSidebar = () => setSidebarHidden(!document.querySelector(".layout").classList.contains("sidebar-hidden"));
+const toggleSidebar = () => {
+  setSidebarHidden(!document.querySelector(".layout").classList.contains("sidebar-hidden"));
+  if (PHONE.matches) window.scrollTo(0, 0); // the menu opens at the top of the page
+};
 $("#sidebar-toggle").addEventListener("click", toggleSidebar);
-try { setSidebarHidden(localStorage.getItem(SIDEBAR_KEY) === "1", false); } catch { /* storage blocked */ }
+// On a phone the menu starts closed and closes after a choice; the wide-screen preference is left alone.
+function restoreSidebar() {
+  let hidden = PHONE.matches;
+  if (!hidden) { try { hidden = localStorage.getItem(SIDEBAR_KEY) === "1"; } catch { /* storage blocked */ } }
+  setSidebarHidden(hidden, false);
+}
+restoreSidebar();
+PHONE.addEventListener("change", restoreSidebar);
+document.querySelector(".sidebar").addEventListener("click", (e) => {
+  if (PHONE.matches && e.target.closest("a")) setSidebarHidden(true, false);
+});
 
 function openHelp() { const d = $("#help"); if (!d.open) d.showModal(); }
 $("#help-btn").addEventListener("click", openHelp);

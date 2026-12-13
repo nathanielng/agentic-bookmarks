@@ -306,3 +306,58 @@ input.narrow { width: 64px; }
 .trash-bar { display: flex; gap: 14px; margin: 0 0 8px; font-size: 12px; color: var(--muted); }
 .trash-bar label { display: flex; align-items: center; gap: 6px; }
 .badge.closed { opacity: 0.75; font-style: italic; }
+
+/* Phones: one column. The sidebar opens from ☰, each bookmark is a card and details take the whole screen. */
+.narrow-only { display: none; }
+@media (max-width: 700px) {
+  :root { font-size: 15px; }
+  .narrow-only { display: block; }
+  input, select, textarea { font-size: 16px; }  /* smaller makes iOS zoom in on focus */
+  button, .button, select { min-height: 38px; }
+  button, .button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+  .kv input, .kv select, .kv textarea { max-width: 100%; min-width: 0; }
+
+  .topbar { flex-wrap: wrap; height: auto; padding: 8px 10px; gap: 8px; }
+  .topbar h1 { margin: 0 auto 0 0; }
+  #search { order: 10; flex-basis: 100%; max-width: none; min-height: 38px; }
+  .snapshot { order: 11; flex-basis: 100%; white-space: normal; }
+  .help-btn { width: 38px; height: 38px; }
+
+  .layout { flex-direction: column; }
+  .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
+  .sidebar a { padding: 10px 8px; }
+  main { padding: 0 10px 24px; }
+
+  #panel-bookmarks .grid, #panel-bookmarks .grid tbody, #trash-hits .grid, #trash-hits .grid tbody { display: block; }
+  #panel-bookmarks .grid thead { display: none; }
+  #panel-bookmarks .grid tbody tr {
+    display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 4px; padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  #panel-bookmarks .grid tbody td { grid-column: 2; min-width: 0; max-width: none; padding: 2px 4px; }
+  #panel-bookmarks .grid tbody td, #panel-bookmarks .grid tbody td:not(.check):not(:last-child) { border: none; }
+  #panel-bookmarks .grid td.check { grid-column: 1; grid-row: 1 / span 5; width: auto; }
+  #panel-bookmarks .grid td.check input { width: 20px; height: 20px; }
+  #panel-bookmarks .grid td.title { grid-row: 1; min-width: 0; font-size: 15px; }
+  #panel-bookmarks .grid td.date { grid-row: 2; white-space: normal; font-size: 12px; }
+  #panel-bookmarks .grid td.date .src { display: inline; margin-left: 6px; }
+  #panel-bookmarks .grid td.category:empty, #panel-bookmarks .grid td.remarks:empty { display: none; }
+  #panel-bookmarks .grid td.remarks { display: block; }
+  #panel-bookmarks .grid td.actions { display: flex; justify-content: flex-end; gap: 18px; }
+  .grid td.actions button { min-width: 44px; }
+  .grid td.actions .icon { width: 20px; height: 20px; }
+  #panel-bookmarks .grid td.empty { grid-column: 1 / -1; }
+
+  #panel-runs, #panel-review, #panel-categories, #panel-health { overflow-x: auto; }
+  .review { flex-direction: column; }
+  .cs-list { width: 100%; }
+  .pager { justify-content: space-between; }
+  .pager .hint { display: none; }
+  .bulkbar, .trash-bar { flex-wrap: wrap; }
+
+  .detail { position: fixed; inset: 0; width: 100%; max-height: none; border-left: none; z-index: 4; padding: 12px; }
+  .detail-head button { min-width: 44px; }
+  .kv { grid-template-columns: 72px minmax(0, 1fr); }
+  .checks div, .checks pre { margin-left: 0; }
+  .toast { width: max-content; max-width: 94vw; }
+}
