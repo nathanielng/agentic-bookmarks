@@ -239,10 +239,13 @@ def create_app(config: Config | None = None, background: bool = False, store=Non
         offset: int = 0,
         trashed_days: int | None = None,
         trash_reason: str | None = None,
+        trashed_before_days: int | None = None,
+        purgeable_only: bool = False,
     ) -> dict[str, Any]:
         with library() as lib:
             return lib.browse(
                 trashed_days=trashed_days, trash_reason=trash_reason,
+                trashed_before_days=trashed_before_days, purgeable_only=purgeable_only,
                 view=view, q=q, status=status, source_type=source_type, source_ref=source_ref,
                 category=category if category in (None, "none") else int(category), sort=sort, desc=desc, limit=min(max(limit, 1), 500), offset=max(offset, 0),
             )

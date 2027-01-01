@@ -29,6 +29,7 @@ const state = {
   sort: "saved_at",
   desc: true,
   trashDays: 0, // Trash view: only those trashed in the last N days (0 = any time)
+  trashOlder: 0, // Trash view: only those trashed more than N days ago; -1 = only what Delete forever accepts
   trashReason: "", // Trash view: "closed_tab" | "manual" | "" (all)
   offset: 0,
   limit: 100,
@@ -263,6 +264,8 @@ async function loadBookmarks(seq = refreshSeq) {
   if (state.q) params.set("q", state.q);
   if (state.view === "trash") {
     if (state.trashDays) params.set("trashed_days", state.trashDays);
+    if (state.trashOlder === -1) params.set("purgeable_only", "true");
+    else if (state.trashOlder) params.set("trashed_before_days", state.trashOlder);
     if (state.trashReason) params.set("trash_reason", state.trashReason);
   }
   if (state.category !== null) params.set("category", state.category);
@@ -519,16 +522,27 @@ function renderTrashBar() {
     const select = el("select", { "aria-label": label }, ...options.map(([v, text]) => el("option", { value: v }, text)));
     select.value = String(state[key]);
     select.addEventListener("change", () => {
-      state[key] = key === "trashDays" ? Number(select.value) : select.value;
+      state[key] = ["trashDays", "trashOlder"].includes(key) ? Number(select.value) : select.value;
+      if (key === "trashDays" && state.trashDays) state.trashOlder = 0;
+      if (key === "trashOlder" && state.trashOlder) state.trashDays = 0;
       state.offset = 0;
       if (state.sort === "saved_at") Object.assign(state, { sort: "deleted_at", desc: true });
       refresh();
     });
     return el("label", {}, label, select);
   };
+  const order = el("select", { "aria-label": "Order" },
+    el("option", { value: "desc" }, "newest first"), el("option", { value: "asc" }, "oldest first"));
+  order.value = state.sort === "deleted_at" && !state.desc ? "asc" : "desc";
+  order.addEventListener("change", () => {
+    Object.assign(state, { sort: "deleted_at", desc: order.value === "desc", offset: 0 });
+    refresh();
+  });
   bar.append(
     pick("Trashed", "trashDays", [[0, "any time"], [1, "last 24 hours"], [7, "last 7 days"], [30, "last 30 days"], [90, "last 90 days"]]),
+    pick("Older than", "trashOlder", [[0, "any"], [30, "30 days"], [90, "90 days"], [-1, "30 days + tab closed (can delete forever)"]]),
     pick("By", "trashReason", [["", "anyone"], ["closed_tab", "closed tab (automatic)"], ["manual", "you"]]),
+    el("label", {}, "Order", order),
   );
 }
 

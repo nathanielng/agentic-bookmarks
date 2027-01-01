@@ -479,6 +479,8 @@ class Library:
         category: str | int | None = None,
         trashed_days: int | None = None,
         trash_reason: str | None = None,
+        trashed_before_days: int | None = None,
+        purgeable_only: bool = False,
     ) -> dict[str, Any]:
         """One page for the viewer: filters combine (view AND search AND status AND source AND category), plus the total.
         `category` is a category id, or 'none' for uncategorised."""
@@ -496,6 +498,12 @@ class Library:
         if trashed_days:  # trashed within the last N days
             where.append("b.deleted_at >= ?")
             args.append(to_iso(datetime.now(UTC) - timedelta(days=int(trashed_days))))
+        if trashed_before_days:  # trashed more than N days ago
+            where.append("b.deleted_at < ?")
+            args.append(to_iso(datetime.now(UTC) - timedelta(days=int(trashed_before_days))))
+        if purgeable_only:  # what "Delete forever" would accept
+            where.append(f"b.deleted_at IS NOT NULL AND b.merged_into_id IS NULL AND b.deleted_at <= '{self._purge_cutoff()}'"
+                         " AND NOT EXISTS (SELECT 1 FROM sources o WHERE o.bookmark_id = b.id AND o.source_type = 'cloudtabs' AND o.closed_at IS NULL)")
         if trash_reason in ("closed_tab", "manual"):
             closed = "EXISTS (SELECT 1 FROM bookmark_events e WHERE e.bookmark_id = b.id AND e.kind = 'delete' AND e.data_json LIKE '%closed_tab%' AND e.at = b.deleted_at)"
             where.append(closed if trash_reason == "closed_tab" else f"NOT {closed}")

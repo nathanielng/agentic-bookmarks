@@ -372,6 +372,21 @@ def test_only_old_trash_with_closed_tabs_can_be_deleted_for_good(lib):
     assert [i["purgeable"] for i in lib.browse(view="trash")["items"]] == [1]
 
 
+def test_trash_can_be_filtered_to_old_and_sorted_oldest_first(lib):
+    old, older, fresh, open_one = (add(lib, f"https://example.com/{n}") for n in "abcd")
+    for b in (old, older, fresh, open_one):
+        lib.delete(b["id"])
+    lib.conn.execute("UPDATE bookmarks SET deleted_at='2026-10-01T00:00:00Z' WHERE id=?", (older["id"],))
+    lib.conn.execute("UPDATE bookmarks SET deleted_at='2026-11-01T00:00:00Z' WHERE id IN (?,?)", (old["id"], open_one["id"]))
+    open_tab(lib, old, closed_at=OLD)
+    open_tab(lib, open_one)
+    ids = lambda **kw: [i["id"] for i in lib.browse(view="trash", sort="deleted_at", desc=False, **kw)["items"]]
+    assert ids() == [older["id"], old["id"], open_one["id"], fresh["id"]]  # oldest first
+    assert fresh["id"] not in ids(trashed_before_days=30)
+    assert ids(trashed_before_days=30) == [older["id"], old["id"], open_one["id"]]
+    assert ids(purgeable_only=True) == [older["id"], old["id"]]  # the open tab is left out
+
+
 def test_purge_forgets_everything_about_the_bookmark(lib):
     b = add(lib, "https://example.com/gone", title="Secret title")
     loser = add(lib, "https://example.com/gone-too", title="Secret copy")
