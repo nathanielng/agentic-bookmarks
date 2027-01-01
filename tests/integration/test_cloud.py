@@ -231,3 +231,27 @@ def test_s3_stat():
     s3 = S3Store("s3://bucket/p", client=Client())
     assert s3.stat("there") == ('"abc"', "when")
     assert s3.stat("gone") is None
+
+
+def test_delete_for_good_from_the_cloud(config, lib, store, cloud):
+    old, recent, open_tab = (add(lib, f"https://example.com/{n}") for n in "abc")
+    for bookmark_id in (old, recent, open_tab):
+        lib.delete(bookmark_id)
+    lib.conn.execute("UPDATE bookmarks SET deleted_at='2020-01-01T00:00:00.000000+00:00' WHERE id IN (?, ?)", (old, open_tab))
+    lib._insert_source(open_tab, "cloudtabs", "iPhone", "loc", "https://example.com/c", "c", None, "2020", None)
+    lib.conn.commit()
+    mac_sync(config, store)
+
+    web = cloud()
+    trash = items(web, "trash")
+    assert {u: bool(i["purgeable"]) for u, i in trash.items()} == {
+        "https://example.com/a": True, "https://example.com/b": False, "https://example.com/c": False}  # fmt: skip
+    r = web.post("/api/bookmarks/bulk", json={"ids": [old, recent, open_tab], "action": "purge"}, headers=AUTH)
+    assert r.json()["purged"] == 1 and r.json()["skipped"] == 2
+    assert set(items(web, "trash")) == {"https://example.com/b", "https://example.com/c"}  # gone at once here
+    assert [k for k in store.list("ops/")] and len(store.list("ops/")) == 1  # only the one that was allowed
+
+    mac_sync(config, store)
+    left = {r[0] for r in lib.conn.execute("SELECT url_canonical FROM bookmarks")}
+    assert "https://example.com/a" not in left and len(left) == 2
+    assert set(items(web, "trash")) == {"https://example.com/b", "https://example.com/c"}

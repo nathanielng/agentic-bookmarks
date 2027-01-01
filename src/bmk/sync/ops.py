@@ -12,11 +12,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .. import db as dbmod
-from ..service import Library
+from ..service import Conflict, Library
 from ..timeutil import now_utc, parse_iso
 
 PREFIX = "ops/"
-TYPES = ("edit", "trash", "restore", "add")
+TYPES = ("edit", "trash", "restore", "add", "purge")
 EDIT_FIELDS = ("title", "remarks", "status", "starred", "category_id")
 # Deletes and restores the library makes by itself; a person's operation overrides them.
 _AUTOMATIC = ("closed_tab", "saved again")
@@ -92,6 +92,16 @@ def apply_op(lib: Library, op: Op) -> tuple[str, str | None]:
     if op.type == "add":
         outcome, _ = lib.add(op.url, title=op.title, remarks=op.remarks, saved_at=op.at)
         return "applied", outcome
+    if op.type == "purge":
+        # exactly this bookmark: following a merge to another one could delete the wrong bookmark
+        row = lib.conn.execute("SELECT 1 FROM bookmarks WHERE id=? AND url_canonical=?", (op.bookmark_id, op.url_canonical)).fetchone()
+        if row is None:
+            return "skipped", "no such bookmark"
+        try:
+            lib.purge(op.bookmark_id)
+        except Conflict as exc:  # restored, or its tab opened again, since it was asked for
+            return "skipped", str(exc)
+        return "applied", None
     bookmark_id = lib.resolve(op.bookmark_id, op.url_canonical)
     if bookmark_id is None:
         return "skipped", "no such bookmark"

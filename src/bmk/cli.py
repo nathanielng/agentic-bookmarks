@@ -132,13 +132,22 @@ def _auto_process(cfg) -> None:
 @app.command("sync")
 def sync_command(
     scan: Annotated[bool, typer.Option("--scan/--no-scan", help="Scan iCloud Tabs as part of the sync.")] = True,
+    quick: Annotated[bool, typer.Option("--quick", help="Only apply the cloud's waiting changes, and publish if there were any.")] = False,
+    auto: Annotated[bool, typer.Option("--auto", help="What the background job runs: --quick, or a full sync if the last was 30+ minutes ago.")] = False,
 ) -> None:
     """Sync with the cloud copy: apply changes made there, scan, fetch, publish."""
-    from .sync.run import sync
+    from .sync import run
     from .sync.store import StoreError
 
+    config = get_config()
+    say = lambda m: console.print(f"{now_utc()} {escape(m)}", highlight=False, soft_wrap=True)  # noqa: E731
     try:
-        report = sync(get_config(), scan=scan, say=lambda m: console.print(f"{now_utc()} {escape(m)}", highlight=False, soft_wrap=True))
+        if quick:
+            report = run.quick(config, say=say)
+        elif auto:
+            report = run.auto(config, scan=scan, say=say)
+        else:
+            report = run.sync(config, scan=scan, say=say)
     except StoreError as exc:
         _fail(str(exc))
     for message in report.errors:
@@ -1121,7 +1130,8 @@ def launchd_install() -> None:
         st = launchd.install(cfg)
     except RuntimeError as exc:
         _fail(str(exc))
-    console.print(f"installed {st.plist_path} (every {cfg.poll_interval // 60} min, log: {launchd.LOG_PATH})", highlight=False)
+    every = f"every {cfg.check_interval // 60} min, full sync every {cfg.poll_interval // 60} min" if cfg.sync_bucket else f"every {cfg.poll_interval // 60} min"
+    console.print(f"installed {st.plist_path} ({every}, log: {launchd.LOG_PATH})", highlight=False)
     console.print(
         f"Grant Full Disk Access to [bold]{launchd.interpreter()}[/bold]\n"
         "  System Settings → Privacy & Security → Full Disk Access → + → ⌘⇧G and paste the path.\n"

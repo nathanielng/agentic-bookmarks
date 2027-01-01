@@ -12,7 +12,7 @@ from bmk import db, doctor, launchd
 from bmk.ai import categorize, jobs
 from bmk.ai.bedrock import BedrockClassifier
 from bmk.ingest.cloudtabs import run_import
-from bmk.service import Library
+from bmk.service import Conflict, Library
 from bmk.sync import ops, run, snapshot
 from bmk.sync.store import DirStore, S3Store, StoreError
 
@@ -244,7 +244,8 @@ def test_launchd_runs_sync_when_set_up(config):
 
     assert arguments() == ["ingest", "cloudtabs"]
     config.sync_bucket = "bucket"
-    assert arguments() == ["sync"]
+    assert arguments() == ["sync", "--auto"]
+    assert plistlib.loads(launchd.render_plist(config, python="py", env={}))["StartInterval"] == 120
 
 
 def test_migration_011_on_an_existing_library(tmp_path):
@@ -338,3 +339,103 @@ def test_bedrock_jobs_review_everything_unless_told_otherwise(config, lib, thres
     assert lib.get(b["id"])["category_assigned_by"] == applied
     row = lib.conn.execute("SELECT provider, model FROM changesets").fetchone()
     assert tuple(row) == ("bedrock", "qwen.qwen3-32b-v1:0")
+
+
+# ---------------------------------------------------------------------------- delete for good
+
+
+def age(lib, bookmark, deleted_at=OLD):
+    lib.conn.execute("UPDATE bookmarks SET deleted_at=? WHERE id=?", (deleted_at, bookmark["id"]))
+    lib.conn.commit()
+
+
+def open_tab(lib, bookmark, closed_at=None):
+    if not lib.conn.execute("SELECT 1 FROM sources WHERE bookmark_id=? AND source_type='cloudtabs'", (bookmark["id"],)).fetchone():
+        lib._insert_source(bookmark["id"], "cloudtabs", "iPhone", "loc", bookmark["url_original"], "t", OLD, OLD, None)
+    lib.conn.execute("UPDATE sources SET closed_at=? WHERE bookmark_id=? AND source_type='cloudtabs'", (closed_at, bookmark["id"]))
+    lib.conn.commit()
+
+
+def test_only_old_trash_with_closed_tabs_can_be_deleted_for_good(lib):
+    b = add(lib)
+    assert "not in Trash" in lib.purge_blocker(b["id"])
+    lib.delete(b["id"])
+    assert "less than 30 days" in lib.purge_blocker(b["id"])
+    age(lib, b)
+    open_tab(lib, b)
+    assert "still open on iPhone" in lib.purge_blocker(b["id"])
+    with pytest.raises(Conflict):
+        lib.purge(b["id"])
+    assert lib.get(b["id"])["deleted_at"]  # nothing was removed
+    open_tab(lib, b, closed_at=OLD)
+    assert lib.purge_blocker(b["id"]) is None
+    assert [i["purgeable"] for i in lib.browse(view="trash")["items"]] == [1]
+
+
+def test_purge_forgets_everything_about_the_bookmark(lib):
+    b = add(lib, "https://example.com/gone", title="Secret title")
+    loser = add(lib, "https://example.com/gone-too", title="Secret copy")
+    lib.conn.execute("UPDATE bookmarks SET merged_into_id=? WHERE id=?", (b["id"], loser["id"]))
+    lib.update(b["id"], remarks="private remark")
+    lib.delete(b["id"])
+    age(lib, b)
+    open_tab(lib, b, closed_at=OLD)
+    lib.purge(b["id"])
+    assert lib.conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert lib.conn.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0] == 0
+    for table in ("sources", "url_aliases", "bookmark_events", "import_items", "bookmark_tags", "processing_jobs"):
+        assert lib.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0, table
+    assert lib.conn.execute("SELECT COUNT(*) FROM bookmarks_fts WHERE bookmarks_fts MATCH 'secret'").fetchone()[0] == 0
+    outcome, new_id = lib.add("https://example.com/gone", title="Again")  # the address is forgotten: it is new
+    assert outcome == "new" and lib.get(new_id)["deleted_at"] is None
+
+
+def test_the_cloud_can_delete_for_good_and_the_mac_checks_again(lib, cloud, store):
+    gone, reopened, restored = (add(lib, f"https://example.com/{n}") for n in "abc")
+    for b in (gone, reopened, restored):
+        lib.delete(b["id"])
+        age(lib, b)
+        open_tab(lib, b, closed_at=OLD)
+    send(store, op(gone, "purge"), op(reopened, "purge"), op(restored, "purge"),
+         ops.Op("purge", bookmark_id=gone["id"], url_canonical="https://example.com/other"))  # fmt: skip
+    open_tab(lib, reopened)  # the tab opened again before the Mac got to it
+    lib.restore(restored["id"])
+    counts = ops.apply_pending(cloud, store)
+    assert counts == {"applied": 1, "skipped": 3, "failed": 0}
+    remaining = {r["url_canonical"] for r in lib.conn.execute("SELECT url_canonical FROM bookmarks")}
+    assert remaining == {reopened["url_canonical"], restored["url_canonical"]}
+
+
+def test_a_purge_never_follows_a_merge_to_another_bookmark(lib, cloud, store):
+    a, b = add(lib, "https://example.com/a"), add(lib, "https://example.com/b")
+    lib.delete(a["id"])
+    age(lib, a)
+    lib.conn.execute("UPDATE bookmarks SET merged_into_id=? WHERE id=?", (b["id"], a["id"]))
+    lib.conn.commit()
+    send(store, op(a, "purge"))
+    assert ops.apply_pending(cloud, store)["applied"] == 0
+    assert lib.conn.execute("SELECT COUNT(*) FROM bookmarks").fetchone()[0] == 2
+
+
+def test_auto_checks_often_and_does_a_full_sync_every_half_hour(config, lib, store, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    calls = []
+    monkeypatch.setattr(run, "sync", lambda *a, **k: calls.append("full") or run.Report())
+    monkeypatch.setattr(run, "quick", lambda *a, **k: calls.append("quick") or run.Report())
+    now = datetime.now(UTC)
+    run.auto(config, store=store, now=now)  # never synced: full
+    run.auto(config, store=store, now=now + timedelta(minutes=2))
+    run.auto(config, store=store, now=now + timedelta(minutes=29))
+    run.auto(config, store=store, now=now + timedelta(minutes=31))
+    assert calls == ["full", "quick", "quick", "full"]
+
+
+def test_quick_publishes_only_when_the_cloud_changed_something(config, lib, store):
+    config.sync_bucket = f"file://{store.root}"
+    b = add(lib)
+    assert run.quick(config, store=store).published is False and store.get(snapshot.KEY) is None
+    send(store, op(b, "edit", fields={"title": "From the phone"}))
+    assert run.quick(config, store=store).published is True
+    assert lib.get(b["id"])["title"] == "From the phone"
+    assert run.quick(config, store=store).published is False

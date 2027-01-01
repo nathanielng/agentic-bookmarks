@@ -36,6 +36,10 @@ def read_state(config: Config) -> dict:
         return {}
 
 
+def write_state(config: Config, **changes) -> None:
+    config.sync_state_path.write_text(json.dumps({**read_state(config), **changes}) + "\n", encoding="utf-8")
+
+
 def publish(config: Config, lib: Library, store, *, force: bool = False) -> bool:
     """Upload a snapshot if the library changed since the last one (or that was a day ago)."""
     state = read_state(config)
@@ -45,10 +49,7 @@ def publish(config: Config, lib: Library, store, *, force: bool = False) -> bool
     if recent and not force:
         return False
     store.put(snapshot.KEY, snapshot.build(lib.conn))
-    config.sync_state_path.write_text(
-        json.dumps({"location": config.sync_bucket, "fingerprint": fingerprint, "published_at": now_utc()}) + "\n",
-        encoding="utf-8",
-    )
+    write_state(config, location=config.sync_bucket, fingerprint=fingerprint, published_at=now_utc())
     return True
 
 
@@ -88,6 +89,45 @@ def _categorise_new(config: Config, say: Callable[[str], None], report: Report, 
             report.errors.append(f"categorise: {job['error']}")
     finally:
         lib.close()
+
+
+def quick(config: Config, *, store=None, say: Callable[[str], None] = log.info) -> Report:
+    """Only the cloud's changes: apply the waiting operations and, if there were any, publish. One cheap request to
+    the store when nothing is waiting, so it can run every couple of minutes."""
+    store = store or open_store(config)
+    report = Report()
+    lib = Library(dbmod.connect(config.db_path), config, actor="cloud")
+    try:
+        report.ops = ops.apply_pending(lib, store)
+    except StoreError as exc:
+        report.errors.append(str(exc))
+        return report
+    finally:
+        lib.close()
+    if not any(report.ops.values()):
+        return report
+    say("cloud changes: " + " ".join(f"{k}={v}" for k, v in report.ops.items() if v))
+    lib = Library(dbmod.connect(config.db_path), config)
+    try:
+        report.published = publish(config, lib, store)
+        say("published a new snapshot" if report.published else "nothing new to publish")
+    except StoreError as exc:
+        report.errors.append(str(exc))
+    finally:
+        lib.close()
+    return report
+
+
+def auto(config: Config, *, store=None, scan: bool = True, say: Callable[[str], None] = log.info, now: datetime | None = None) -> Report:
+    """What the background job runs every few minutes: `quick` each time, and a full `sync` when the last one
+    was at least `poll_interval` ago."""
+    now = now or datetime.now(UTC)
+    last = read_state(config).get("full_sync_at")
+    if last and now - parse_iso(last) < timedelta(seconds=config.poll_interval - 30):  # 30 s of slack for the start time
+        return quick(config, store=store, say=say)
+    report = sync(config, store=store, scan=scan, say=say)
+    write_state(config, full_sync_at=now_utc())
+    return report
 
 
 def sync(config: Config, *, store=None, scan: bool = True, say: Callable[[str], None] = log.info, classify=None) -> Report:

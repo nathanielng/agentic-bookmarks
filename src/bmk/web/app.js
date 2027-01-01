@@ -383,7 +383,13 @@ const keepIcon = () => icon("M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", "M8 12.5l2.
 // Row actions: Keep (Inbox → Kept, or back) and Trash, or Restore when the bookmark is in Trash.
 function actionButtons(item) {
   if (item.deleted_at) {
-    return [el("button", { class: "link", title: "Restore from Trash", onclick: (e) => { e.stopPropagation(); restoreOne(item.id); } }, "Restore")];
+    return [
+      el("button", { class: "link", title: "Restore from Trash", onclick: (e) => { e.stopPropagation(); restoreOne(item.id); } }, "Restore"),
+      item.purgeable ? el("button", {
+        class: "link danger", title: "Delete it for good and forget its address",
+        onclick: (e) => { e.stopPropagation(); purge([item.id]); },
+      }, "Delete forever") : null,
+    ];
   }
   const kept = item.status === "kept";
   const starred = Boolean(item.starred);
@@ -409,6 +415,99 @@ function actionButtons(item) {
       onclick: (e) => { e.stopPropagation(); deleteOne(item.id); },
     }, trashIcon()),
   ];
+}
+
+// Delete for good (and forget the address). Only for bookmarks trashed 30+ days ago whose tabs are closed;
+// the server skips the others and says why.
+async function purge(ids) {
+  const what = ids.length === 1 ? "this bookmark" : `${ids.length} bookmarks`;
+  if (!window.confirm(`Delete ${what} for good and forget the address?\n\nThis can't be undone. If a tab with the same address turns up again, it is added as a new bookmark.`)) return;
+  try {
+    const r = await api("POST", "/api/bookmarks/bulk", { ids, action: "purge" });
+    state.selected.clear();
+    const skipped = r.skipped ? `; ${r.skipped} skipped (${r.why[0].replace("can't delete it for good: ", "")})` : "";
+    toast(`${r.purged} deleted for good${skipped}`);
+  } catch (err) {
+    showError(err);
+  }
+  closeDetail();
+  await refresh();
+}
+
+// ---- Link collectors: a button on a GitHub or AWS bookmark adds its link to a box, to copy them all at once.
+const COLLECTORS = [
+  { key: "github", label: "GitHub", match: (h) => h === "github.com" || h.endsWith(".github.com") },
+  { key: "aws", label: "AWS", match: (h) => h === "aws.com" || h === "repost.aws" || h === "aws.amazon.com" || h.endsWith(".aws.amazon.com") },
+];
+const collected = Object.fromEntries(COLLECTORS.map((c) => {
+  let text = "";
+  try { text = localStorage.getItem(`bmk.links.${c.key}`) || ""; } catch { /* storage blocked */ }
+  return [c.key, text];
+}));
+
+function collectorFor(url) {
+  let host = "";
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return []; }
+  return COLLECTORS.filter((c) => c.match(host));
+}
+
+function collectButtons(item) {
+  const ours = collectorFor(item.url);
+  if (!ours.length || !safeHref(item.url)) return null;
+  return el("div", { class: "collect" }, ...ours.map((c) => el("button", {
+    class: "pill", title: `Add this link to the ${c.label} links box`,
+    onclick: (e) => { e.stopPropagation(); collect(c, [item.url]); },
+  }, `+ ${c.label}`)));
+}
+
+function collect(c, urls) {
+  const have = new Set(collected[c.key].split("\n").map((l) => l.trim()).filter(Boolean));
+  const fresh = [...new Set(urls)].filter((u) => !have.has(u));
+  if (fresh.length) collected[c.key] = [...have, ...fresh].join("\n");
+  saveCollected(c);
+  renderCollectors();
+  toast(fresh.length ? `${fresh.length} added to ${c.label} links` : `Already in the ${c.label} links`);
+}
+
+function saveCollected(c) {
+  try { localStorage.setItem(`bmk.links.${c.key}`, collected[c.key]); } catch { /* storage blocked */ }
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const box = el("textarea", { style: "position:fixed;opacity:0" }, text);  // older browsers, or no permission
+    document.body.append(box);
+    box.select();
+    const ok = document.execCommand("copy");
+    box.remove();
+    if (!ok) throw new Error("could not copy");
+  }
+}
+
+function renderCollectors() {
+  const host = $("#collectors");
+  host.replaceChildren(...COLLECTORS.filter((c) => collected[c.key].trim()).map((c) => {
+    const lines = () => collected[c.key].split("\n").filter((l) => l.trim()).length;
+    const count = el("span", { class: "muted" }, ` (${lines()})`);
+    const box = el("textarea", { rows: 4, "aria-label": `${c.label} links`, spellcheck: "false" }, collected[c.key]);
+    box.addEventListener("input", () => { collected[c.key] = box.value; saveCollected(c); count.textContent = ` (${lines()})`; });
+    return el("section", { class: "collector" },
+      el("div", { class: "collector-head" },
+        el("h4", {}, `${c.label} links`, count),
+        el("button", { onclick: async () => {
+          try { await copyText(box.value.trim() + "\n"); toast(`${lines()} ${c.label} links copied`); } catch (err) { showError(err); }
+        } }, "Copy"),
+        el("button", { class: "danger", onclick: () => {
+          const before = collected[c.key];
+          collected[c.key] = "";
+          saveCollected(c);
+          renderCollectors();
+          toast(`${c.label} links cleared`, { label: "Undo", run: () => { collected[c.key] = before; saveCollected(c); renderCollectors(); } });
+        } }, "Clear")),
+      box);
+  }));
 }
 
 function renderTrashBar() {
@@ -478,6 +577,7 @@ function renderRows() {
             `Trashed ${fmtDate(item.deleted_at, "exact")}${item.trashed_as_closed_tab ? " · tab closed" : ""}`) : null),
         editableCell(item, "title", title, open, fetchMark(item),
           el("div", { class: "url-line", title: item.url }, shortUrl(item.url, 90)),
+          collectButtons(item),
           item.description ? el("div", { class: "desc", title: item.description }, item.description) : null),
         el("td", { class: "actions" }, ...actionButtons(item)),
         el("td", { class: "category" }, categoryBadge(item)),
@@ -561,7 +661,7 @@ function renderBulkbar() {
   $("#bulkcount").textContent = `${state.selected.size} selected`;
   const inTrash = state.view === "trash" || state.view === "resaved";
   for (const b of bar.querySelectorAll("[data-bulk]")) {
-    const restore = b.dataset.bulk === "restore";
+    const restore = b.dataset.bulk === "restore" || b.dataset.bulk === "purge";
     if (b.dataset.bulk !== "clear") b.hidden = inTrash ? !restore : restore;
   }
 }
@@ -577,6 +677,12 @@ async function bulkNow(spec) {
   }
   const ids = [...state.selected];
   const [action, status] = spec.split(":");
+  if (action === "purge") return purge(ids);
+  if (action === "collect") {
+    const c = COLLECTORS.find((x) => x.key === status);
+    const urls = state.items.filter((i) => state.selected.has(i.id) && c.match(new URL(i.url, "http://x").hostname.toLowerCase())).map((i) => i.url);
+    return urls.length ? collect(c, urls) : toast(`None of the selected are ${c.label} links`);
+  }
   if (action === "delete" && ids.length > 1 && !window.confirm(`Move ${ids.length} bookmarks to Trash?`)) return;
   try {
     await api("POST", "/api/bookmarks/bulk", { ids, action, status });
@@ -742,7 +848,9 @@ async function openDetail(id) {
         ? el("button", { onclick: () => restoreOne(id).then(() => openDetail(id)) }, "Restore")
         : el("button", { class: "danger", onclick: () => deleteOne(id) }, trashIcon(), " Move to Trash"),
     ),
-    b.deleted_at ? el("p", { class: "warn" }, `In Trash since ${fmtDate(b.deleted_at)}. It stays deleted even if the tab is seen again.`) : null,
+    b.deleted_at ? el("p", { class: "warn" }, `In Trash since ${fmtDate(b.deleted_at)}. It stays deleted even if the tab is seen again.`,
+      b.purge_blocker ? ` It can't be deleted for good yet: ${b.purge_blocker}.`
+        : el("span", {}, " ", el("button", { class: "danger", onclick: () => purge([id]) }, "Delete forever"))) : null,
     row("URL", el("a", { href, target: "_blank", rel: "noopener noreferrer" }, b.url)),
     el("div", { class: "narrow-only" }, row("Title", el("div", { class: "inline" }, title,
       el("button", { onclick: () => title.value !== (b.title || "") && save({ title: title.value }) }, "Save title")))),
@@ -1710,6 +1818,7 @@ for (const a of document.querySelectorAll("[data-panel]")) {
   });
 }
 
+renderCollectors();
 refresh();
 // Pick up background (launchd) scans without a reload.
 setInterval(() => { if (state.panel === "bookmarks" && !document.querySelector("#rows input[type=text]")) loadMeta().catch(() => {}); }, 60000);

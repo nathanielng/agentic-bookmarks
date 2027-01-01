@@ -41,6 +41,9 @@ class Config:
     resurrect_on_new_save: bool = field(default_factory=lambda: _env_bool("BMK_RESURRECT_ON_NEW_SAVE", False))
     display_tz: str = field(default_factory=lambda: os.getenv("BMK_DISPLAY_TZ", "Asia/Singapore"))
     poll_interval: int = field(default_factory=lambda: int(os.getenv("BMK_POLL_INTERVAL", "1800")))
+    # With cloud sync the background job wakes this often, to apply the cloud's changes; a full scan and sync
+    # still happens every poll_interval.
+    check_interval: int = field(default_factory=lambda: int(os.getenv("BMK_CHECK_INTERVAL", "120")))
     port: int = field(default_factory=lambda: int(os.getenv("BMK_PORT", "8765")))
     # "cloud" serves a copy of a published snapshot and records changes for the Mac (PLAN06); needs
     # BMK_SYNC_BUCKET, BMK_TOKEN and the sign-in settings. BMK_ALLOWED_HOSTS adds host names the web app answers to.

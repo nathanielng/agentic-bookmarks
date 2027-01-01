@@ -58,6 +58,7 @@
     </nav>
     <main id="main">
       <section id="panel-bookmarks">
+        <div id="collectors"></div>
         <div id="bulkbar" class="bulkbar" hidden>
           <span id="bulkcount"></span>
           <button data-bulk="star">Star</button>
@@ -65,8 +66,11 @@
           <button data-bulk="status:inbox">Back to Inbox</button>
           <select id="bulk-category" aria-label="Set category" title="Set the category of the selected bookmarks"></select>
           <button data-bulk="refetch" class="local-only">Fetch again</button>
+          <button data-bulk="collect:github" title="Add the selected GitHub links to the GitHub links box">+ GitHub links</button>
+          <button data-bulk="collect:aws" title="Add the selected AWS links to the AWS links box">+ AWS links</button>
           <button data-bulk="delete" class="danger">Move to Trash</button>
           <button data-bulk="restore" class="trash-only">Restore</button>
+          <button data-bulk="purge" class="danger trash-only" title="Only for bookmarks trashed 30+ days ago whose tabs are closed">Delete forever</button>
           <button data-bulk="clear" class="link">Clear selection</button>
         </div>
         <div id="trash-bar" class="trash-bar" hidden></div>

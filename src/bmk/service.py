@@ -59,6 +59,16 @@ class Conflict(ValueError):
     pass
 
 
+PURGE_AFTER = timedelta(days=30)  # how long a bookmark stays in Trash before it can be deleted for good
+# Tables that point at a bookmark, emptied for it when it is purged: (table, columns holding a bookmark id).
+_PURGE_TABLES = (
+    ("bookmark_tags", ("bookmark_id",)), ("bookmark_events", ("bookmark_id",)), ("sources", ("bookmark_id",)),
+    ("url_aliases", ("bookmark_id",)), ("processing_jobs", ("bookmark_id",)), ("import_items", ("bookmark_id",)),
+    ("review_log", ("bookmark_id",)), ("changeset_items", ("bookmark_id",)), ("merges", ("survivor_id", "loser_id")),
+    ("not_duplicates", ("a_id", "b_id")), ("duplicate_candidates", ("a_id", "b_id")),
+)
+
+
 def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
     return dict(row) if row is not None else None
 
@@ -389,6 +399,7 @@ class Library:
         ]
         row["events"] = [dict(r) for r in self.conn.execute("SELECT * FROM bookmark_events WHERE bookmark_id=? ORDER BY id", (bookmark_id,))]
         row["merges"] = self.merges(bookmark_id)
+        row["purge_blocker"] = self.purge_blocker(bookmark_id) if row["deleted_at"] else None
         row["job"] = _row(
             self.conn.execute(
                 "SELECT state, attempts, next_run_at, last_error, updated_at FROM processing_jobs WHERE bookmark_id=? AND kind='enrich'",
@@ -508,7 +519,10 @@ class Library:
             "    AND NOT EXISTS (SELECT 1 FROM sources o WHERE o.bookmark_id = b.id AND o.source_type = s.source_type"
             "                    AND o.source_ref = s.source_ref AND o.closed_at IS NULL)) AS closed_on,"
             " EXISTS (SELECT 1 FROM bookmark_events e WHERE e.bookmark_id = b.id AND e.kind = 'delete'"
-            "         AND e.data_json LIKE '%closed_tab%' AND e.at = b.deleted_at) AS trashed_as_closed_tab"
+            "         AND e.data_json LIKE '%closed_tab%' AND e.at = b.deleted_at) AS trashed_as_closed_tab,"
+            f" (b.deleted_at IS NOT NULL AND b.merged_into_id IS NULL AND b.deleted_at <= '{self._purge_cutoff()}'"
+            "  AND NOT EXISTS (SELECT 1 FROM sources o WHERE o.bookmark_id = b.id AND o.source_type = 'cloudtabs'"
+            "                  AND o.closed_at IS NULL)) AS purgeable"
             f" FROM bookmarks b{join} WHERE {cond} ORDER BY {order} LIMIT ? OFFSET ?"
         )
         items = []
@@ -686,6 +700,39 @@ class Library:
             return
         with dbmod.transaction(self.conn):
             self._set_deleted(bookmark_id, now_utc(), "delete")
+
+    @staticmethod
+    def _purge_cutoff() -> str:
+        return to_iso(datetime.now(UTC) - PURGE_AFTER)
+
+    def purge_blocker(self, bookmark_id: int) -> str | None:
+        """Why this bookmark can't be deleted for good yet, or None if it can: it has been in Trash for 30 days
+        and no device still has its tab open."""
+        row = self.conn.execute("SELECT deleted_at, merged_into_id FROM bookmarks WHERE id=?", (bookmark_id,)).fetchone()
+        if row is None:
+            raise NotFound(f"bookmark {bookmark_id} not found")
+        if row["merged_into_id"] is not None:
+            return "it was merged into another bookmark"
+        if not row["deleted_at"]:
+            return "it is not in Trash"
+        if row["deleted_at"] > self._purge_cutoff():
+            return f"it has been in Trash for less than {PURGE_AFTER.days} days"
+        tab = self.conn.execute(
+            "SELECT source_ref FROM sources WHERE bookmark_id=? AND source_type='cloudtabs' AND closed_at IS NULL", (bookmark_id,)
+        ).fetchone()
+        return f"its tab is still open on {tab['source_ref'] or 'a device'}" if tab else None
+
+    def purge(self, bookmark_id: int) -> None:
+        """Delete a bookmark for good, and forget its address: unlike Trash, nothing is kept, so a tab with this
+        address that turns up later is added again. Only allowed once `purge_blocker` is None."""
+        if reason := self.purge_blocker(bookmark_id):
+            raise Conflict(f"can't delete it for good: {reason}")
+        with dbmod.transaction(self.conn):
+            ids = [bookmark_id, *(r[0] for r in self.conn.execute("SELECT id FROM bookmarks WHERE merged_into_id=?", (bookmark_id,)))]
+            marks = ",".join("?" * len(ids))
+            for table, columns in _PURGE_TABLES:
+                self.conn.execute(" ".join([f"DELETE FROM {table} WHERE", " OR ".join(f"{c} IN ({marks})" for c in columns)]), ids * len(columns))
+            self.conn.execute(f"DELETE FROM bookmarks WHERE id IN ({marks})", ids)
 
     def restore(self, bookmark_id: int) -> None:
         current = self.get(bookmark_id)

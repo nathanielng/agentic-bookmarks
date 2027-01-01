@@ -315,6 +315,16 @@ def create_app(config: Config | None = None, background: bool = False, store=Non
     def bulk(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         ids = [int(i) for i in payload.get("ids", [])]
         action = payload.get("action")
+        if action == "purge":
+            purged, skipped = 0, []
+            with library() as lib:
+                for bookmark_id in ids:
+                    try:
+                        lib.purge(bookmark_id)
+                        purged += 1
+                    except (Conflict, NotFound) as exc:
+                        skipped.append(str(exc))
+            return {"ok": True, "count": len(ids), "purged": purged, "skipped": len(skipped), "why": skipped[:1]}
         with library() as lib:
             for bookmark_id in ids:
                 if action == "delete":
@@ -330,7 +340,7 @@ def create_app(config: Config | None = None, background: bool = False, store=Non
                 elif action == "category":
                     lib.update(bookmark_id, category_id=payload.get("category_id") or 0)
                 else:
-                    raise ValueError("action must be delete, restore, status, star, category or refetch")
+                    raise ValueError("action must be delete, restore, purge, status, star, category or refetch")
         if action == "refetch":
             kick()
         return {"ok": True, "count": len(ids)}

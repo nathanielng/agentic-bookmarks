@@ -173,6 +173,11 @@ class CloudLibrary(Library):
         if self.get(bookmark_id)["deleted_at"]:
             self._send("restore", bookmark_id)
 
+    def purge(self, bookmark_id: int) -> None:
+        if reason := self.purge_blocker(bookmark_id):  # checked on this copy; the Mac checks again
+            raise Conflict(f"can't delete it for good: {reason}")
+        self._send("purge", bookmark_id)
+
     def add(self, url: str, title: str | None = None, remarks: str | None = None, saved_at: str | None = None) -> tuple[str, int | None]:
         extra = {"at": saved_at} if saved_at else {}
         with self.replica.lock:
