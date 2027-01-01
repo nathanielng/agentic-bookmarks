@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 # __Host- and __Secure- make the browser refuse these cookies unless they arrive over HTTPS.
 SESSION_COOKIE = "__Host-bmk_session"
 LOGIN_COOKIE = "__Secure-bmk_login"  # state, PKCE verifier and nonce, only for the sign-in in progress
+_ICON = "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Cdefs%3E%3ClinearGradient id=%22g%22 x1=%220%22 y1=%220%22 x2=%221%22 y2=%221%22%3E%3Cstop offset=%220%22 stop-color=%22%236d5dfc%22/%3E%3Cstop offset=%221%22 stop-color=%22%232b7fff%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22url(%23g)%22/%3E%3Cpath d=%22M20 12h24a3 3 0 0 1 3 3v37l-15-10-15 10V15a3 3 0 0 1 3-3z%22 fill=%22%23fff%22/%3E%3Cpath d=%22M32 19l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z%22 fill=%22%234f6df5%22/%3E%3C/svg%3E"
 PUBLIC_PATHS = ("/auth/login", "/auth/callback", "/auth/logout", "/auth/signed-out")
 SETTINGS = {
     "public_url": "BMK_PUBLIC_URL",
@@ -181,7 +182,7 @@ def _page(title: str, text: str, href: str, link: str, status: int = 403) -> HTM
     e = html.escape
     return HTMLResponse(
         f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-        f'<title>{e(title)}</title><body style="font:16px system-ui;margin:3em auto;max-width:24em;padding:0 1em">'
+        f'<title>{e(title)}</title><link rel="icon" href="{_ICON}"><body style="font:16px system-ui;margin:3em auto;max-width:24em;padding:0 1em">'
         f'<h1>{e(title)}</h1><p>{e(text)}</p><p><a href="{e(href)}">{e(link)}</a></p>',
         status_code=status,
     )
